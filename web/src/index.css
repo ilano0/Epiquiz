@@ -640,6 +640,212 @@ fieldset.options legend {
   border-top: 1px solid var(--border);
 }
 
+.btn-launch {
+  padding: 0.45rem 1rem;
+  border: none;
+  border-radius: 999px;
+  background: linear-gradient(135deg, var(--violet-light), var(--violet));
+  color: #fff;
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: opacity 0.15s, box-shadow 0.15s;
+}
+
+.btn-launch:hover:not(:disabled) {
+  box-shadow: 0 6px 20px rgba(124, 58, 237, 0.5);
+}
+
+.btn-launch:focus-visible,
+.chip-remove:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+
+.btn-launch:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.status-dot {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.status-dot::before {
+  content: "";
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 50%;
+  background: #f59e0b;
+}
+
+.status-dot.online::before {
+  background: #22c55e;
+  box-shadow: 0 0 8px rgba(34, 197, 94, 0.7);
+}
+
+.lobby {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2rem;
+  width: 100%;
+  max-width: 70rem;
+  margin: 0 auto;
+  padding: 2rem clamp(1rem, 4vw, 3rem) 3rem;
+}
+
+.pin-banner {
+  padding: 2rem;
+  border: 1px solid var(--border);
+  border-radius: 1.25rem;
+  background: linear-gradient(160deg, var(--surface-2), var(--surface));
+  box-shadow: 0 0 80px rgba(124, 58, 237, 0.15);
+  text-align: center;
+}
+
+.pin-label {
+  margin: 0;
+  color: var(--muted);
+  font-size: clamp(1rem, 2vw, 1.3rem);
+}
+
+.pin-label strong {
+  color: var(--text);
+}
+
+.pin-code {
+  margin: 0.5rem 0;
+  font-size: clamp(3.5rem, 12vw, 7rem);
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.08em;
+  line-height: 1;
+  background: linear-gradient(90deg, #c4b5fd, var(--violet-light));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.lobby-players h2 {
+  margin: 0 0 1rem;
+  font-size: 1.3rem;
+}
+
+.player-count {
+  color: var(--violet-light);
+}
+
+.player-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.player-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.45rem 0.5rem 0.45rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-2);
+  font-size: 1.05rem;
+  font-weight: 600;
+  animation: chip-in 0.25s ease-out;
+}
+
+.chip-remove {
+  display: grid;
+  place-items: center;
+  width: 1.6rem;
+  height: 1.6rem;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 1.1rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.chip-remove:hover {
+  background: rgba(248, 113, 113, 0.15);
+  color: var(--danger);
+}
+
+@keyframes chip-in {
+  from {
+    opacity: 0;
+    transform: scale(0.9);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .player-chip {
+    animation: none;
+  }
+}
+
+.join {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  padding: 2rem clamp(1rem, 4vw, 3rem);
+}
+
+.join-card {
+  justify-self: center;
+}
+
+.join-card form .btn-ghost {
+  padding: 0.65rem 1rem;
+}
+
+.pin-input {
+  font-size: 1.6rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.3em;
+  text-align: center;
+}
+
+.join-pin {
+  margin: -0.75rem 0 1rem;
+}
+
+.waiting {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.5rem;
+  text-align: center;
+}
+
+.waiting h2 {
+  margin-bottom: 0.5rem;
+}
+
+.waiting-name {
+  margin: 0;
+  font-size: 1.8rem;
+  font-weight: 800;
+  word-break: break-word;
+}
+
+.waiting .btn-primary {
+  margin-top: 1rem;
+}
+
 @media (max-width: 52rem) {
   .studio {
     grid-template-columns: 1fr;
