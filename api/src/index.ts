@@ -1,10 +1,11 @@
 import { createServer } from "node:http";
-import { createApp } from "./app.js";
+import { createApp, createServices } from "./app.js";
 import { loadConfig } from "./config/env.js";
 import { migrate } from "./db/migrate.js";
 import { createPool } from "./db/pool.js";
 import { createMediaRepository } from "./repositories/media.js";
 import { connectRedis } from "./repositories/redis.js";
+import { createRealtimeServer } from "./realtime/server.js";
 
 const config = loadConfig();
 const pool = createPool(config.DATABASE_URL);
@@ -18,16 +19,19 @@ if (applied.length > 0) {
   console.log(`Migrations appliquées : ${applied.join(", ")}`);
 }
 
-const server = createServer(createApp({ config, pool, redis, mediaRepository }));
+const services = createServices({ config, pool, redis });
+const server = createServer(createApp({ config, pool, redis, mediaRepository }, services));
+const realtime = await createRealtimeServer({ httpServer: server, redis, ...services });
 
 server.listen(config.PORT, () => {
   console.log(`API à l'écoute sur le port ${config.PORT}`);
 });
 
 function shutdown(): void {
-  server.close(() => {
-    void Promise.allSettled([pool.end(), redis.quit()]).finally(() => process.exit(0));
-  });
+  void realtime
+    .close()
+    .finally(() => Promise.allSettled([pool.end(), redis.quit()]))
+    .finally(() => process.exit(0));
   setTimeout(() => process.exit(1), 10_000).unref();
 }
 

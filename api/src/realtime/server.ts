@@ -1,0 +1,232 @@
+import { createAdapter } from "@socket.io/redis-adapter";
+import type { Server as HttpServer } from "node:http";
+import { Server, type Socket } from "socket.io";
+import { z } from "zod";
+import { PIN_RATE_LIMIT } from "../http/games.js";
+import { SESSION_COOKIE } from "../http/middleware/auth.js";
+import { hitRateLimit, isRateLimited } from "../http/middleware/rateLimit.js";
+import type { RedisClient } from "../repositories/redis.js";
+import type { AuthService } from "../services/auth.js";
+import { GameError, type GameErrorCode, type GameService } from "../services/games.js";
+
+export const JOIN_RATE_LIMIT = { name: "join", limit: 60, windowS: 60 };
+export const MAX_EVENT_BYTES = 4096;
+
+type ErrorCode = GameErrorCode | "INTERNAL_ERROR";
+
+const MESSAGES: Record<ErrorCode, string> = {
+  GAME_NOT_FOUND: "Aucune partie ne correspond à ce code.",
+  GAME_STARTED: "La partie a déjà commencé.",
+  NICKNAME_TAKEN: "Ce pseudo est déjà pris dans cette partie.",
+  NICKNAME_FORBIDDEN: "Ce pseudo n'est pas autorisé.",
+  INVALID_TOKEN: "Jeton invalide.",
+  RATE_LIMITED: "Trop de tentatives. Réessaie dans un instant.",
+  FORBIDDEN: "Action non autorisée.",
+  INVALID_STATE: "Action impossible dans l'état actuel de la partie.",
+  VALIDATION_ERROR: "Données invalides.",
+  INTERNAL_ERROR: "Une erreur est survenue.",
+};
+
+interface SocketData {
+  role: "host" | "player";
+  userId?: string;
+  pin?: string;
+  playerId?: string;
+}
+
+type GameSocket = Socket<Record<string, never>, Record<string, never>, Record<string, never>, SocketData>;
+type AckResponse = { ok: true; [key: string]: unknown } | { ok: false; error: { code: ErrorCode; message: string } };
+
+const joinSchema = z.object({
+  pin: z.string().regex(/^[0-9]{6}$/),
+  nickname: z.string().max(100),
+});
+const openSchema = z.object({ gameId: z.uuid() });
+const kickSchema = z.object({ playerId: z.uuid() });
+
+const rooms = {
+  game: (pin: string) => `game:${pin}`,
+  host: (pin: string) => `game:${pin}:host`,
+  player: (pin: string, playerId: string) => `game:${pin}:player:${playerId}`,
+};
+
+function fail(code: ErrorCode): AckResponse {
+  return { ok: false, error: { code, message: MESSAGES[code] } };
+}
+
+function readCookie(header: string | undefined, name: string): string | null {
+  for (const part of header?.split(";") ?? []) {
+    const index = part.indexOf("=");
+    if (index > 0 && part.slice(0, index).trim() === name) {
+      try {
+        return decodeURIComponent(part.slice(index + 1).trim());
+      } catch {
+        return null;
+      }
+    }
+  }
+  return null;
+}
+
+function clientIp(socket: GameSocket): string {
+  const header = socket.handshake.headers["x-forwarded-for"];
+  const forwarded = Array.isArray(header) ? header.join(",") : header;
+  const last = forwarded
+    ?.split(",")
+    .map((value) => value.trim())
+    .filter((value) => value.length > 0)
+    .at(-1);
+  return (last ?? socket.handshake.address).replace(/^::ffff:/, "");
+}
+
+function on<S extends z.ZodType>(
+  socket: GameSocket,
+  event: string,
+  schema: S,
+  handler: (data: z.output<S>) => Promise<Record<string, unknown>>,
+): void {
+  socket.on(event as never, (async (payload: unknown, ack: unknown) => {
+    const reply = typeof ack === "function" ? (ack as (response: AckResponse) => void) : () => undefined;
+    const parsed = schema.safeParse(payload ?? {});
+    if (!parsed.success) {
+      reply(fail("VALIDATION_ERROR"));
+      return;
+    }
+    try {
+      reply({ ok: true, ...(await handler(parsed.data)) });
+    } catch (err) {
+      if (err instanceof GameError) {
+        reply(fail(err.code));
+        return;
+      }
+      console.error(err);
+      reply(fail("INTERNAL_ERROR"));
+    }
+  }) as never);
+}
+
+interface RealtimeDeps {
+  httpServer: HttpServer;
+  redis: RedisClient;
+  auth: AuthService;
+  games: GameService;
+}
+
+export async function createRealtimeServer({ httpServer, redis, auth, games }: RealtimeDeps) {
+  const pubClient = redis.duplicate();
+  const subClient = redis.duplicate();
+  for (const client of [pubClient, subClient]) {
+    client.on("error", (err: unknown) => {
+      console.error("Erreur Redis (adaptateur Socket.IO)", err);
+    });
+  }
+  await Promise.all([pubClient.connect(), subClient.connect()]);
+
+  const io = new Server(httpServer, { serveClient: false, maxHttpBufferSize: MAX_EVENT_BYTES });
+  io.adapter(createAdapter(pubClient, subClient));
+
+  const nsp = io.of("/game");
+
+  async function broadcastLobby(pin: string): Promise<void> {
+    nsp.to(rooms.game(pin)).emit("lobby:update", await games.lobby(pin));
+  }
+
+  nsp.use(async (rawSocket, next) => {
+    const socket = rawSocket as GameSocket;
+    const role: unknown = (socket.handshake.auth as { role?: unknown }).role;
+    if (role === "player") {
+      socket.data = { role: "player" };
+      next();
+      return;
+    }
+    if (role === "host") {
+      try {
+        const token = readCookie(socket.handshake.headers.cookie, SESSION_COOKIE);
+        const userId = token ? await auth.verifyToken(token) : null;
+        if (!userId) {
+          next(new Error("UNAUTHENTICATED"));
+          return;
+        }
+        socket.data = { role: "host", userId };
+        next();
+      } catch (err) {
+        next(err instanceof Error ? err : new Error("INTERNAL_ERROR"));
+      }
+      return;
+    }
+    next(new Error("FORBIDDEN"));
+  });
+
+  nsp.on("connection", (rawSocket) => {
+    const socket = rawSocket as GameSocket;
+
+    on(socket, "player:join", joinSchema, async ({ pin, nickname }) => {
+      if (socket.data.role !== "player") {
+        throw new GameError("FORBIDDEN");
+      }
+      if (socket.data.playerId) {
+        throw new GameError("INVALID_STATE");
+      }
+      const ip = clientIp(socket);
+      if (await isRateLimited(redis, PIN_RATE_LIMIT, ip)) {
+        throw new GameError("RATE_LIMITED");
+      }
+      if (!(await hitRateLimit(redis, JOIN_RATE_LIMIT, ip)).allowed) {
+        throw new GameError("RATE_LIMITED");
+      }
+      let joined;
+      try {
+        joined = await games.join(pin, nickname);
+      } catch (err) {
+        if (err instanceof GameError && err.code === "GAME_NOT_FOUND") {
+          await hitRateLimit(redis, PIN_RATE_LIMIT, ip);
+        }
+        throw err;
+      }
+      socket.data.pin = pin;
+      socket.data.playerId = joined.playerId;
+      await socket.join([rooms.game(pin), rooms.player(pin, joined.playerId)]);
+      await broadcastLobby(pin);
+      return { ...joined };
+    });
+
+    on(socket, "host:open", openSchema, async ({ gameId }) => {
+      if (socket.data.role !== "host" || !socket.data.userId) {
+        throw new GameError("FORBIDDEN");
+      }
+      const opened = await games.openAsHost(socket.data.userId, gameId);
+      const previous = socket.data.pin;
+      if (previous && previous !== opened.game.pin) {
+        await socket.leave(rooms.game(previous));
+        await socket.leave(rooms.host(previous));
+      }
+      socket.data.pin = opened.game.pin;
+      await socket.join([rooms.game(opened.game.pin), rooms.host(opened.game.pin)]);
+      return { ...opened };
+    });
+
+    on(socket, "host:kick", kickSchema, async ({ playerId }) => {
+      if (socket.data.role !== "host") {
+        throw new GameError("FORBIDDEN");
+      }
+      const pin = socket.data.pin;
+      if (!pin) {
+        throw new GameError("INVALID_STATE");
+      }
+      const kicked = await games.kick(pin, playerId);
+      if (kicked) {
+        nsp.to(rooms.game(pin)).emit("player:kicked", { playerId });
+        nsp.in(rooms.player(pin, playerId)).disconnectSockets(true);
+        await broadcastLobby(pin);
+      }
+      return { kicked };
+    });
+  });
+
+  return {
+    async close(): Promise<void> {
+      await io.close();
+      await Promise.allSettled([pubClient.quit(), subClient.quit()]);
+    },
+  };
+}

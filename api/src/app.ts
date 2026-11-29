@@ -3,14 +3,18 @@ import express, { type ErrorRequestHandler, type Express } from "express";
 import type { Pool } from "pg";
 import type { Config } from "./config/env.js";
 import { createAuthRouter } from "./http/auth.js";
+import { createGamesRouter } from "./http/games.js";
 import { healthRouter } from "./http/health.js";
 import { createMediaServeRouter, createMediaUploadRouter } from "./http/media.js";
 import { createQuizzesRouter } from "./http/quizzes.js";
+import { createGameStateRepository } from "./repositories/gameState.js";
+import { createGameRepository } from "./repositories/games.js";
 import type { MediaRepository } from "./repositories/media.js";
 import type { RedisClient } from "./repositories/redis.js";
 import { createQuizRepository } from "./repositories/quizzes.js";
 import { createUserRepository } from "./repositories/users.js";
-import { createAuthService } from "./services/auth.js";
+import { createAuthService, type AuthService } from "./services/auth.js";
+import { createGameService, type GameService } from "./services/games.js";
 import { createMediaService } from "./services/media.js";
 import { createQuizService } from "./services/quizzes.js";
 
@@ -21,9 +25,25 @@ interface AppDeps {
   mediaRepository: MediaRepository;
 }
 
-export function createApp({ config, pool, redis, mediaRepository }: AppDeps): Express {
+export interface AppServices {
+  auth: AuthService;
+  games: GameService;
+}
+
+export function createServices({ config, pool, redis }: Omit<AppDeps, "mediaRepository">): AppServices {
+  return {
+    auth: createAuthService(createUserRepository(pool), config.JWT_SECRET),
+    games: createGameService({
+      games: createGameRepository(pool),
+      liveGames: createGameStateRepository(redis),
+      quizzes: createQuizRepository(pool),
+      jwtSecret: config.JWT_SECRET,
+    }),
+  };
+}
+
+export function createApp({ config, pool, redis, mediaRepository }: AppDeps, { auth, games }: AppServices): Express {
   const app = express();
-  const auth = createAuthService(createUserRepository(pool), config.JWT_SECRET);
   const quizzes = createQuizService(createQuizRepository(pool));
   const media = createMediaService(mediaRepository);
 
@@ -38,6 +58,7 @@ export function createApp({ config, pool, redis, mediaRepository }: AppDeps): Ex
     createAuthRouter({ auth, redis, secureCookies: config.PUBLIC_URL.startsWith("https://") }),
   );
   app.use("/api/quizzes", createQuizzesRouter({ auth, quizzes }));
+  app.use("/api/games", createGamesRouter({ auth, games, redis }));
   app.use("/api/media", createMediaUploadRouter({ auth, media, redis }));
   app.use("/media", createMediaServeRouter({ media }));
 
