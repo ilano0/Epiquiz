@@ -16,9 +16,14 @@ export function AuthLayout({ badge, tagline, switchText, switchLabel, switchTo, 
     <div className="shell">
       <header className="topbar">
         <Logo />
-        <Link to={switchTo} className="pill-link">
-          {switchLabel}
-        </Link>
+        <div className="topbar-right">
+          <Link to="/join" className="pill-link">
+            Rejoindre une partie
+          </Link>
+          <Link to={switchTo} className="pill-link">
+            {switchLabel}
+          </Link>
+        </div>
       </header>
 
       <main className="auth">
