@@ -1,0 +1,154 @@
+import type { Question } from "../repositories/quizzes.js";
+
+export type QuestionSnapshot = Question;
+
+export type Choice = number[] | string;
+
+export const MAX_TEXT_ANSWER_LENGTH = 200;
+export const TOP_SIZE = 5;
+export const PODIUM_SIZE = 3;
+
+export interface PublicOption {
+  index: number;
+  text: string;
+  media: string | null;
+}
+
+export interface PublicQuestion {
+  questionId: string;
+  index: number;
+  total: number;
+  type: QuestionSnapshot["type"];
+  text: string;
+  media: string | null;
+  options: PublicOption[];
+  durationMs: number;
+  startsAt: number;
+  endsAt: number;
+  serverTime: number;
+}
+
+export interface RankedPlayer {
+  rank: number;
+  playerId: string;
+  nickname: string;
+  score: number;
+}
+
+export function mediaUrl(key: string | null): string | null {
+  return key ? `/media/${key}` : null;
+}
+
+export function toPublicQuestion(
+  snapshot: QuestionSnapshot,
+  index: number,
+  total: number,
+  startsAt: number,
+  now: number,
+): PublicQuestion {
+  const durationMs = snapshot.durationS * 1000;
+  return {
+    questionId: snapshot.id,
+    index,
+    total,
+    type: snapshot.type,
+    text: snapshot.text,
+    media: mediaUrl(snapshot.mediaKey),
+    options:
+      snapshot.type === "text"
+        ? []
+        : snapshot.options.map((option, optionIndex) => ({
+            index: optionIndex,
+            text: option.text,
+            media: mediaUrl(option.mediaKey),
+          })),
+    durationMs,
+    startsAt,
+    endsAt: startsAt + durationMs,
+    serverTime: now,
+  };
+}
+
+export function choiceOptionCount(snapshot: QuestionSnapshot): number {
+  return snapshot.type === "text" ? 0 : snapshot.options.length;
+}
+
+export function isChoiceValid(type: QuestionSnapshot["type"], optionCount: number, choice: unknown): choice is Choice {
+  if (type === "text") {
+    return typeof choice === "string" && choice.trim().length > 0 && choice.length <= MAX_TEXT_ANSWER_LENGTH;
+  }
+  if (!Array.isArray(choice) || choice.length === 0 || choice.length > optionCount) {
+    return false;
+  }
+  if (!choice.every((value) => Number.isInteger(value) && value >= 0 && value < optionCount)) {
+    return false;
+  }
+  if (new Set(choice).size !== choice.length) {
+    return false;
+  }
+  return type === "multiple" || choice.length === 1;
+}
+
+export function normalizeTextAnswer(text: string): string {
+  return text
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function correctIndices(snapshot: QuestionSnapshot): number[] {
+  if (snapshot.type === "text") {
+    return [];
+  }
+  return snapshot.options.flatMap((option, index) => (option.isCorrect ? [index] : []));
+}
+
+export function isAnswerCorrect(snapshot: QuestionSnapshot, choice: Choice): boolean {
+  if (snapshot.type === "text") {
+    if (typeof choice !== "string") return false;
+    const given = normalizeTextAnswer(choice);
+    return snapshot.options.some((option) => normalizeTextAnswer(option.text) === given);
+  }
+  if (!Array.isArray(choice)) return false;
+  const expected = correctIndices(snapshot);
+  return choice.length === expected.length && choice.every((index) => expected.includes(index));
+}
+
+export function scoreAnswer(snapshot: QuestionSnapshot, correct: boolean): number {
+  return correct ? snapshot.points : 0;
+}
+
+export function distribution(snapshot: QuestionSnapshot, choices: Choice[]): Record<string, number> {
+  if (snapshot.type === "text") {
+    const correct = choices.filter((choice) => isAnswerCorrect(snapshot, choice)).length;
+    return { correct, incorrect: choices.length - correct };
+  }
+  const counts: Record<string, number> = {};
+  snapshot.options.forEach((_option, index) => {
+    counts[String(index)] = 0;
+  });
+  for (const choice of choices) {
+    if (!Array.isArray(choice)) continue;
+    for (const index of choice) {
+      const key = String(index);
+      if (key in counts) counts[key] = (counts[key] ?? 0) + 1;
+    }
+  }
+  return counts;
+}
+
+export function rankPlayers(
+  players: { playerId: string; nickname: string; score: number; joinedAt: number }[],
+): RankedPlayer[] {
+  const sorted = [...players].sort((a, b) => b.score - a.score || a.joinedAt - b.joinedAt);
+  let previousScore: number | null = null;
+  let previousRank = 0;
+  return sorted.map((player, position) => {
+    const rank = player.score === previousScore ? previousRank : position + 1;
+    previousScore = player.score;
+    previousRank = rank;
+    return { rank, playerId: player.playerId, nickname: player.nickname, score: player.score };
+  });
+}
