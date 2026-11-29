@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { GENERIC_ERROR } from "../api/client";
+import { ApiError, GENERIC_ERROR } from "../api/client";
+import { createGame } from "../api/games";
 import { createQuiz, deleteQuiz, listQuizzes, type QuizSummary } from "../api/quizzes";
 
 const dateFormat = new Intl.DateTimeFormat("fr-FR", { dateStyle: "medium" });
@@ -11,6 +12,7 @@ export function DashboardPage() {
   const [error, setError] = useState<string | null>(null);
   const [title, setTitle] = useState("");
   const [creating, setCreating] = useState(false);
+  const [launching, setLaunching] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -57,6 +59,22 @@ export function DashboardPage() {
     }
   }
 
+  async function onLaunch(quiz: QuizSummary) {
+    setError(null);
+    setLaunching(quiz.id);
+    try {
+      const game = await createGame(quiz.id);
+      navigate(`/host/${game.id}`);
+    } catch (err) {
+      setError(
+        err instanceof ApiError && err.code === "quiz_empty"
+          ? "Ajoute au moins une question avant de lancer une partie."
+          : GENERIC_ERROR,
+      );
+      setLaunching(null);
+    }
+  }
+
   return (
     <>
       <div className="page-head">
@@ -98,6 +116,15 @@ export function DashboardPage() {
                 {dateFormat.format(new Date(quiz.updatedAt))}
               </p>
               <div className="card-actions">
+                <button
+                  type="button"
+                  className="btn-launch"
+                  disabled={quiz.questionCount === 0 || launching !== null}
+                  title={quiz.questionCount === 0 ? "Ajoute au moins une question pour lancer une partie" : undefined}
+                  onClick={() => onLaunch(quiz)}
+                >
+                  {launching === quiz.id ? "Lancement…" : "Lancer"}
+                </button>
                 <Link to={`/quizzes/${quiz.id}`} className="btn-ghost">
                   Modifier
                 </Link>
