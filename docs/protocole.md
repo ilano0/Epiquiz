@@ -15,10 +15,12 @@ Transport : Socket.IO, adaptateur Redis, namespace `/game`. Toutes les charges u
 
 | Rôle | Handshake `auth` | Vérification |
 | --- | --- | --- |
-| Animateur | `{ role: "host", token: <JWT> }` | JWT valide, propriétaire du quiz de la partie |
-| Joueur | `{ role: "player", pin, playerToken? }` | PIN existant ; `playerToken` pour une reconnexion |
+| Animateur | `{ role: "host" }` | Cookie de session `epiquiz_session` envoyé avec la poignée de main WebSocket (même origine) ; la propriété de la partie est vérifiée par `host:open` |
+| Joueur | `{ role: "player" }` | Aucune à la connexion ; le PIN est vérifié par `player:join` |
 
-`playerToken` est un jeton signé opaque, délivré par `player:join`, qui identifie un joueur sans compte et permet de reprendre sa place.
+Une connexion refusée reçoit `connect_error` avec le message `UNAUTHENTICATED` (cookie absent ou invalide) ou `FORBIDDEN` (rôle inconnu).
+
+`playerToken` est un JWT signé (HS256, audience `epiquiz:player`, sujet `playerId`, PIN en charge utile, validité 24 h), délivré par `player:join`. Il identifie un joueur sans compte et servira à reprendre sa place (`player:rejoin`). Le front le garde dans `sessionStorage`.
 
 ## Cycle de vie d'une partie
 
@@ -42,7 +44,7 @@ LOBBY -> QUESTION -> REVEAL -> (LEADERBOARD) -> QUESTION ... -> FINISHED
 
 | Événement | Charge utile | Accusé / erreurs |
 | --- | --- | --- |
-| `player:join` | `{ pin, nickname }` | `{ playerId, playerToken, nickname }` ; `GAME_NOT_FOUND`, `GAME_STARTED`, `NICKNAME_TAKEN`, `NICKNAME_FORBIDDEN`, `RATE_LIMITED` |
+| `player:join` | `{ pin, nickname }` | `{ playerId, playerToken, nickname }` ; `GAME_NOT_FOUND`, `GAME_STARTED`, `NICKNAME_TAKEN`, `NICKNAME_FORBIDDEN`, `VALIDATION_ERROR`, `RATE_LIMITED` ; `INVALID_STATE` si le socket a déjà rejoint |
 | `player:rejoin` | `{ pin, playerToken }` | `{ playerId, state }` (voir `game:state`) ; `INVALID_TOKEN` |
 | `answer:submit` | `{ questionId, choice }` où `choice` est un tableau d'indices ou un texte selon le type | `{ received: true }` ; `QUESTION_CLOSED`, `ALREADY_ANSWERED`, `INVALID_CHOICE` |
 
@@ -50,9 +52,9 @@ LOBBY -> QUESTION -> REVEAL -> (LEADERBOARD) -> QUESTION ... -> FINISHED
 
 | Événement | Charge utile | Effet |
 | --- | --- | --- |
-| `host:open` | `{ gameId }` | Attache l'animateur à la partie, renvoie `game:state` |
+| `host:open` | `{ gameId }` | Attache l'animateur à la partie (rooms `game:{pin}` et `game:{pin}:host`). Accusé : `{ game: { id, pin, quizId, title, totalQuestions, state }, lobby: { count, players } }` ; `GAME_NOT_FOUND` si la partie n'existe pas, est terminée ou appartient à un autre utilisateur |
 | `host:start` | `{}` | `LOBBY` vers première question |
-| `host:kick` | `{ playerId }` | Exclut un joueur, émet `player:kicked` |
+| `host:kick` | `{ playerId }` | Exclut un joueur : libère son pseudo, émet `player:kicked`, déconnecte ses sockets puis émet `lobby:update`. Accusé : `{ kicked }` (`false` si le joueur n'existe plus) |
 | `host:pause` | `{}` | Fige le chronomètre |
 | `host:resume` | `{}` | Reprend avec le temps restant |
 | `host:skip` | `{}` | Termine la question en cours immédiatement |
@@ -92,6 +94,13 @@ Toute commande `host:*` d'un socket non animateur est refusée avec `FORBIDDEN`.
 | `answer:result` | `{ questionId, correct, points, streak, total, rank }` envoyé après `question:reveal` |
 | `game:state` | Instantané de reprise : `{ state, question?, endsAt?, serverTime, answered, score, rank }` |
 
+## Pseudos
+
+- Espaces de début et de fin retirés, espaces multiples réduits à un seul.
+- 2 à 20 caractères : lettres (accents compris), chiffres, espace, `_`, `.`, `'`, `-`, en commençant par une lettre ou un chiffre. Sinon `VALIDATION_ERROR`.
+- Unicité sans tenir compte de la casse (`Alice` et `ALICE` sont le même pseudo), garantie par le set Redis `game:{pin}:nicknames`. Un pseudo est libéré quand son joueur est exclu.
+- Filtre des pseudos injurieux (`api/src/game/nickname.ts`) : la comparaison se fait sans accents, avec le leet speak ramené aux lettres (`s4l0pe`), sans la ponctuation (`f.d.p`) et sans les lettres répétées (`fuuuck`). Les racines longues sont cherchées dans tout le pseudo, les mots courts uniquement en mot entier pour éviter les faux positifs (`Député`, `Technique`). Sinon `NICKNAME_FORBIDDEN`.
+
 ## Séquence d'une question
 
 ```
@@ -127,10 +136,14 @@ Animateur            Serveur                       Joueurs
 
 ## Codes d'erreur
 
-`GAME_NOT_FOUND`, `GAME_STARTED`, `NICKNAME_TAKEN`, `NICKNAME_FORBIDDEN`, `INVALID_TOKEN`, `RATE_LIMITED`, `FORBIDDEN`, `INVALID_STATE`, `QUESTION_CLOSED`, `ALREADY_ANSWERED`, `INVALID_CHOICE`, `VALIDATION_ERROR`.
+`GAME_NOT_FOUND`, `GAME_STARTED`, `NICKNAME_TAKEN`, `NICKNAME_FORBIDDEN`, `INVALID_TOKEN`, `RATE_LIMITED`, `FORBIDDEN`, `INVALID_STATE`, `QUESTION_CLOSED`, `ALREADY_ANSWERED`, `INVALID_CHOICE`, `VALIDATION_ERROR`, `INTERNAL_ERROR`.
+
+Chaque erreur d'accusé contient aussi un `message` en français, affichable tel quel.
 
 ## Limites de débit
 
-- Saisie du PIN et `player:join` : 10 tentatives par minute et par IP, compteur dans Redis.
+- Saisie du PIN : 10 PIN erronés par minute et par IP (`rl:pin:{ip}`), compteur partagé entre `GET /api/games/pin/:pin` et `player:join`. Seuls les échecs comptent : une classe entière derrière la même IP peut rejoindre, mais pas énumérer les PIN. Une fois la limite atteinte, même un PIN valide est refusé jusqu'à la fin de la fenêtre.
+- `player:join` : 60 tentatives par minute et par IP (`rl:join:{ip}`), contre l'inondation d'une salle d'attente.
+- L'IP est la dernière entrée de `X-Forwarded-For` posée par nginx, comme pour Express (`trust proxy` à 1).
 - `answer:submit` : une seule réponse acceptée par joueur et par question.
-- Charge utile maximale d'un événement : 4 Ko.
+- Charge utile maximale d'un événement : 4 Ko (`maxHttpBufferSize`) ; au-delà, le serveur ferme la connexion.

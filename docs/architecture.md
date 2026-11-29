@@ -33,7 +33,7 @@ Seul `proxy` est publié sur l'hôte. La base, Redis et le stockage ne sont joig
 | --- | --- | --- |
 | `/` | `web:80` | Repli sur `index.html` pour le routage côté client |
 | `/api/` | `api:3000` | REST |
-| `/socket.io/` | `api:3000` | En-têtes `Upgrade` et `Connection`, délais de lecture longs |
+| `/socket.io/` | `api:3000` | En-têtes `Upgrade` et `Connection`, délais de lecture longs. Les en-têtes `Host` et `X-Forwarded-*` y sont redéclarés : un `proxy_set_header` dans un `location` annule ceux hérités du `server`, et l'API a besoin de l'IP du client pour la limitation de débit |
 | `/media/` | `api:3000` | L'API vérifie les droits puis redirige vers une URL signée ou relaie le flux S3 |
 
 ## Composants de l'API
@@ -66,10 +66,17 @@ L'écran animateur et l'écran joueur partagent le même client temps réel. L'�
 
 Les pages protégées (`/` et `/quizzes/:id`) partagent la mise en page `AppLayout` (en-tête, navigation, déconnexion).
 
-- `/` : tableau de bord. Liste des quiz de l'utilisateur, création par un titre, suppression avec confirmation (refusée par l'API si le quiz a déjà des parties).
+- `/` : tableau de bord. Liste des quiz de l'utilisateur, création par un titre, suppression avec confirmation (refusée par l'API si le quiz a déjà des parties), bouton « Lancer » (désactivé tant que le quiz n'a pas de question) qui crée une partie et ouvre sa salle d'attente.
 - `/quizzes/:id` : studio. Titre et description du quiz, liste des questions (sélection, monter, descendre, supprimer) et éditeur de question pour les quatre types (`single`, `multiple`, `true_false`, `text`).
 
 `features/quiz-editor/questions.ts` contient les limites par type et la validation du formulaire, qui reprennent les règles de l'API (voir « API des quiz ») pour afficher les erreurs avant l'envoi. L'API reste la référence : toute écriture y est revalidée. Changer le type d'une question adapte les réponses déjà saisies (une seule bonne réponse pour `single`, toutes correctes pour `text`) ; quitter `true_false` repart de réponses vides. L'ajout d'images dans le studio dépend de l'envoi des médias (issue 1.5).
+
+### Parties en direct
+
+`realtime/socket.ts` ouvre la connexion Socket.IO sur le namespace `/game` en forçant le transport `websocket`, et transforme les accusés `{ ok: false, error }` en `RealtimeError` (code et message affichable).
+
+- `/host/:gameId` (protégée, sans `AppLayout` pour être projetée) : salle d'attente de l'animateur. Code PIN en grand avec l'adresse pour rejoindre, compteur et liste des joueurs mis à jour par `lobby:update`, bouton d'exclusion par joueur. À chaque (re)connexion du socket, la page renvoie `host:open`, ce qui la rend robuste à une coupure réseau.
+- `/join` (publique, lien « Rejoindre une partie » sur les pages de connexion et d'inscription, `?pin=` pré-remplit le code) : saisie du PIN vérifiée par `GET /api/games/pin/:pin`, puis du pseudo envoyé par `player:join`, puis écran d'attente avec le nombre de joueurs. Un joueur exclu voit un écran dédié. Le socket joueur ne se reconnecte pas automatiquement tant que `player:rejoin` n'existe pas (issue 3.2) : une coupure affiche « Connexion perdue ».
 
 ## Authentification
 
@@ -122,6 +129,21 @@ Validation à l'envoi :
 
 La clé retournée est destinée aux colonnes `media_key` des questions et des réponses ; leur rattachement dans le studio relève de l'issue 1.6.
 
+## API des parties
+
+| Méthode | Chemin | Description |
+| --- | --- | --- |
+| `POST` | `/api/games` | Animateur connecté. Crée une partie pour `quizId` : `201` avec `{ game: { id, pin, quizId, title, totalQuestions, state } }` ; `404 not_found` si le quiz n'existe pas ou appartient à un autre utilisateur ; `409 quiz_empty` s'il n'a aucune question |
+| `GET` | `/api/games/pin/:pin` | Public. Vérifie un PIN avant la saisie du pseudo : `200` avec `{ game: { pin, state } }` ; `404 game_not_found` ; `409 game_started` ; `429 too_many_requests` après 10 PIN erronés en une minute |
+
+Création d'une partie :
+
+1. Un PIN à 6 chiffres est tiré avec `crypto.randomInt` puis réservé par `SET pin:{pin} NX EX 86400`. S'il est déjà pris, un autre est tiré (20 essais au plus).
+2. La partie et ses questions figées (`game_questions.question_snapshot`, bonnes réponses comprises, qui ne quittent jamais le serveur) sont écrites dans une transaction. L'index unique `games_active_pin_unique` reste le dernier garde-fou : un conflit libère la réservation Redis et relance un tirage.
+3. L'état temps réel est créé dans `game:{pin}` avec l'état `LOBBY`.
+
+Le reste du cycle de vie passe par Socket.IO (voir `docs/protocole.md`). `realtime/server.ts` branche l'adaptateur `@socket.io/redis-adapter` sur deux connexions Redis dédiées (publication et abonnement), ce qui relaie les diffusions, les rooms et `disconnectSockets` entre instances.
+
 
 ## Données durables : PostgreSQL
 
@@ -170,14 +192,14 @@ Les migrations sont des fichiers SQL numérotés dans `api/migrations/` (`001_sc
 
 | Clé | Type | Contenu | Durée de vie |
 | --- | --- | --- | --- |
-| `game:{pin}` | hash | état, index de question, `hostId`, `gameId`, mode | 24 h après dernière activité |
-| `game:{pin}:players` | hash | `playerId` vers JSON (pseudo, jeton haché, connecté) | idem |
+| `game:{pin}` | hash | état, index de question, nombre de questions, titre, `hostId`, `gameId`, `quizId`, mode | 24 h, prolongées à chaque arrivée de joueur |
+| `game:{pin}:players` | hash | `playerId` vers JSON (pseudo, heure d'arrivée) | idem |
 | `game:{pin}:nicknames` | set | pseudos en minuscules, garantit l'unicité | idem |
 | `game:{pin}:q:{index}:answers` | hash | `playerId` vers réponse, temps, points | idem |
 | `game:{pin}:scores` | sorted set | score par joueur, source du classement | idem |
 | `game:{pin}:timer` | string avec expiration | échéance de la question, verrou `SET NX` de clôture | durée de la question |
 | `pin:{pin}` | string | `gameId`, garantit l'unicité du PIN | idem |
-| `rl:{route}:{ip}` | compteur | limitation de débit | fenêtre fixe de 60 s |
+| `rl:{route}:{ip}` | compteur | limitation de débit (`auth`, `pin`, `join`, `media-upload`) | fenêtre fixe propre à chaque route |
 
 Le canal pub/sub de l'adaptateur Socket.IO relaie les diffusions entre instances de l'API.
 
