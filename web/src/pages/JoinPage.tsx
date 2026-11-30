@@ -4,6 +4,7 @@ import type { Socket } from "socket.io-client";
 import { ApiError, GENERIC_ERROR } from "../api/client";
 import { checkPin } from "../api/games";
 import { Logo } from "../components/Logo";
+import { PlayerGame } from "../features/player/PlayerGame";
 import { connectGame, emitWithAck, RealtimeError, waitForConnection, type Lobby } from "../realtime/socket";
 
 type Step = "pin" | "nickname" | "lobby" | "kicked" | "lost";
@@ -142,7 +143,11 @@ export function JoinPage() {
       </header>
 
       <main className="join">
-        <section className="card join-card" aria-labelledby="join-title">
+        <section
+          className={step === "lobby" ? "card join-card playing" : "card join-card"}
+          aria-labelledby={step === "lobby" ? undefined : "join-title"}
+          aria-label={step === "lobby" ? "Partie en cours" : undefined}
+        >
           {step === "pin" && (
             <>
               <h2 id="join-title">Rejoindre une partie</h2>
@@ -196,21 +201,14 @@ export function JoinPage() {
             </>
           )}
 
-          {step === "lobby" && me && (
-            <div className="waiting" aria-live="polite">
-              <h2 id="join-title">Tu es dans la partie !</h2>
-              <p className="waiting-name">{me.nickname}</p>
-              <p className="hint">En attente du lancement par l'animateur…</p>
-              <p className="hint">
-                {lobby.count} {lobby.count > 1 ? "joueurs connectés" : "joueur connecté"}
-              </p>
-            </div>
+          {step === "lobby" && me && socketRef.current && (
+            <PlayerGame socket={socketRef.current} playerId={me.playerId} nickname={me.nickname} lobby={lobby} />
           )}
 
           {step === "kicked" && (
             <div className="waiting">
               <h2 id="join-title">Tu as été exclu de la partie</h2>
-              <p className="hint">L'animateur t'a retiré de la salle d'attente.</p>
+              <p className="hint">L'animateur t'a retiré de la partie.</p>
               <button type="button" className="btn-primary" onClick={restart}>
                 Rejoindre une autre partie
               </button>
