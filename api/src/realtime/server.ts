@@ -7,7 +7,7 @@ import { SESSION_COOKIE } from "../http/middleware/auth.js";
 import { hitRateLimit, isRateLimited } from "../http/middleware/rateLimit.js";
 import type { RedisClient } from "../repositories/redis.js";
 import type { AuthService } from "../services/auth.js";
-import { GameError, type GameErrorCode, type GameService } from "../services/games.js";
+import { GameError, type Emission, type GameErrorCode, type GameService } from "../services/games.js";
 
 export const JOIN_RATE_LIMIT = { name: "join", limit: 60, windowS: 60 };
 export const MAX_EVENT_BYTES = 4096;
@@ -24,6 +24,10 @@ const MESSAGES: Record<ErrorCode, string> = {
   FORBIDDEN: "Action non autorisée.",
   INVALID_STATE: "Action impossible dans l'état actuel de la partie.",
   VALIDATION_ERROR: "Données invalides.",
+  NO_PLAYERS: "Il faut au moins un joueur pour démarrer.",
+  QUESTION_CLOSED: "La question est terminée.",
+  ALREADY_ANSWERED: "Tu as déjà répondu à cette question.",
+  INVALID_CHOICE: "Réponse invalide.",
   INTERNAL_ERROR: "Une erreur est survenue.",
 };
 
@@ -43,6 +47,11 @@ const joinSchema = z.object({
 });
 const openSchema = z.object({ gameId: z.uuid() });
 const kickSchema = z.object({ playerId: z.uuid() });
+const emptySchema = z.object({}).strict();
+const answerSchema = z.object({
+  questionId: z.string().max(64),
+  choice: z.unknown(),
+});
 
 const rooms = {
   game: (pin: string) => `game:${pin}`,
@@ -131,6 +140,24 @@ export async function createRealtimeServer({ httpServer, redis, auth, games }: R
     nsp.to(rooms.game(pin)).emit("lobby:update", await games.lobby(pin));
   }
 
+  function dispatch(pin: string, emissions: Emission[]): void {
+    for (const { to, event, payload } of emissions) {
+      const room =
+        to.kind === "game" ? rooms.game(pin) : to.kind === "host" ? rooms.host(pin) : rooms.player(pin, to.playerId);
+      nsp.to(room).emit(event, payload);
+    }
+  }
+
+  function hostPin(socket: GameSocket): string {
+    if (socket.data.role !== "host") {
+      throw new GameError("FORBIDDEN");
+    }
+    if (!socket.data.pin) {
+      throw new GameError("INVALID_STATE");
+    }
+    return socket.data.pin;
+  }
+
   nsp.use(async (rawSocket, next) => {
     const socket = rawSocket as GameSocket;
     const role: unknown = (socket.handshake.auth as { role?: unknown }).role;
@@ -206,20 +233,45 @@ export async function createRealtimeServer({ httpServer, redis, auth, games }: R
     });
 
     on(socket, "host:kick", kickSchema, async ({ playerId }) => {
-      if (socket.data.role !== "host") {
-        throw new GameError("FORBIDDEN");
-      }
-      const pin = socket.data.pin;
-      if (!pin) {
-        throw new GameError("INVALID_STATE");
-      }
-      const kicked = await games.kick(pin, playerId);
+      const pin = hostPin(socket);
+      const { kicked, emissions } = await games.kick(pin, playerId);
       if (kicked) {
         nsp.to(rooms.game(pin)).emit("player:kicked", { playerId });
         nsp.in(rooms.player(pin, playerId)).disconnectSockets(true);
         await broadcastLobby(pin);
+        dispatch(pin, emissions);
       }
       return { kicked };
+    });
+
+    on(socket, "host:start", emptySchema, async () => {
+      const pin = hostPin(socket);
+      dispatch(pin, await games.start(pin));
+      return {};
+    });
+
+    on(socket, "host:skip", emptySchema, async () => {
+      const pin = hostPin(socket);
+      dispatch(pin, await games.skip(pin));
+      return {};
+    });
+
+    on(socket, "host:next", emptySchema, async () => {
+      const pin = hostPin(socket);
+      dispatch(pin, await games.next(pin));
+      return {};
+    });
+
+    on(socket, "answer:submit", answerSchema, async ({ questionId, choice }) => {
+      if (socket.data.role !== "player") {
+        throw new GameError("FORBIDDEN");
+      }
+      const { pin, playerId } = socket.data;
+      if (!pin || !playerId) {
+        throw new GameError("INVALID_STATE");
+      }
+      dispatch(pin, await games.submitAnswer(pin, playerId, questionId, choice));
+      return { received: true };
     });
   });
 

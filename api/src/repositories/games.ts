@@ -87,6 +87,28 @@ export function createGameRepository(pool: Pool) {
       const row = result.rows[0];
       return row ? toRecord(row) : null;
     },
+
+    async getQuestion(gameId: string, position: number): Promise<Question | null> {
+      const result = await pool.query<{ question_snapshot: Question }>(
+        "SELECT question_snapshot FROM game_questions WHERE game_id = $1 AND position = $2",
+        [gameId, position],
+      );
+      return result.rows[0]?.question_snapshot ?? null;
+    },
+
+    async markRunning(gameId: string): Promise<void> {
+      await pool.query(
+        "UPDATE games SET status = 'running', started_at = now() WHERE id = $1 AND status = 'lobby'",
+        [gameId],
+      );
+    },
+
+    async markFinished(gameId: string): Promise<void> {
+      await pool.query(
+        "UPDATE games SET status = 'finished', finished_at = now() WHERE id = $1 AND status <> 'finished'",
+        [gameId],
+      );
+    },
   };
 }
 
