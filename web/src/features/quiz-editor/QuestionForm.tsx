@@ -111,7 +111,7 @@ export function QuestionForm({ initial, submitLabel, onSubmit, onCancel }: Quest
         <textarea
           rows={3}
           maxLength={500}
-          placeholder="Quelle est la capitale de la France ?"
+          placeholder="Qui a crée Epiquiz ?"
           value={draft.text}
           onChange={(e) => setDraft((current) => ({ ...current, text: e.target.value }))}
         />
