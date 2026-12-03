@@ -5,17 +5,34 @@ import { ApiError, GENERIC_ERROR } from "../api/client";
 import { checkPin } from "../api/games";
 import { Logo } from "../components/Logo";
 import { PlayerGame } from "../features/player/PlayerGame";
+import type { PlayerSnapshot, Team } from "../realtime/events";
 import { connectGame, emitWithAck, RealtimeError, waitForConnection, type Lobby } from "../realtime/socket";
 
-type Step = "pin" | "nickname" | "lobby" | "kicked" | "lost";
+type Step = "pin" | "nickname" | "resuming" | "lobby" | "kicked";
 
 interface JoinAck {
+  playerId: string;
+  playerToken: string;
+  nickname: string;
+  team: Team | null;
+}
+
+interface RejoinAck {
+  playerId: string;
+  nickname: string;
+  state: PlayerSnapshot & { lobby: Lobby };
+}
+
+interface StoredSession {
+  pin: string;
   playerId: string;
   playerToken: string;
   nickname: string;
 }
 
 export const PLAYER_SESSION_KEY = "epiquiz:player";
+
+const EMPTY_LOBBY: Lobby = { count: 0, players: [], teams: [] };
 
 const PIN_ERRORS: Record<string, string> = {
   game_not_found: "Aucune partie ne correspond à ce code.",
@@ -27,29 +44,106 @@ function cleanPin(value: string): string {
   return value.replace(/\D/g, "").slice(0, 6);
 }
 
+function readSession(): StoredSession | null {
+  try {
+    const raw = sessionStorage.getItem(PLAYER_SESSION_KEY);
+    return raw ? (JSON.parse(raw) as StoredSession) : null;
+  } catch {
+    return null;
+  }
+}
+
+function resumableSession(requestedPin: string): StoredSession | null {
+  const stored = readSession();
+  if (stored && requestedPin !== "" && requestedPin !== stored.pin) {
+    sessionStorage.removeItem(PLAYER_SESSION_KEY);
+    return null;
+  }
+  return stored;
+}
+
 export function JoinPage() {
   const [params] = useSearchParams();
-  const [step, setStep] = useState<Step>("pin");
+  const [step, setStep] = useState<Step>(() => (resumableSession(cleanPin(params.get("pin") ?? "")) ? "resuming" : "pin"));
   const [pin, setPin] = useState(() => cleanPin(params.get("pin") ?? ""));
   const [nickname, setNickname] = useState("");
-  const [me, setMe] = useState<JoinAck | null>(null);
-  const [lobby, setLobby] = useState<Lobby>({ count: 0, players: [] });
+  const [me, setMe] = useState<{ playerId: string; nickname: string; team: Team | null } | null>(null);
+  const [snapshot, setSnapshot] = useState<PlayerSnapshot | null>(null);
+  const [lobby, setLobby] = useState<Lobby>(EMPTY_LOBBY);
+  const [online, setOnline] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const socketRef = useRef<Socket | null>(null);
-  const playerIdRef = useRef<string | null>(null);
-
-  useEffect(() => {
-    return () => {
-      socketRef.current?.disconnect();
-    };
-  }, []);
+  const sessionRef = useRef<StoredSession | null>(null);
 
   function closeSocket() {
     socketRef.current?.removeAllListeners();
     socketRef.current?.disconnect();
     socketRef.current = null;
   }
+
+  function dropSession() {
+    sessionRef.current = null;
+    sessionStorage.removeItem(PLAYER_SESSION_KEY);
+  }
+
+  function openSocket(): Socket {
+    closeSocket();
+    const socket = connectGame("player");
+    socketRef.current = socket;
+
+    socket.on("lobby:update", (next: Lobby) => setLobby(next));
+    socket.on("player:kicked", ({ playerId }: { playerId: string }) => {
+      if (playerId === sessionRef.current?.playerId) {
+        dropSession();
+        setStep("kicked");
+        closeSocket();
+      }
+    });
+    socket.on("disconnect", (reason) => {
+      if (!sessionRef.current) return;
+      if (reason === "io server disconnect") {
+        dropSession();
+        setStep("kicked");
+        closeSocket();
+        return;
+      }
+      setOnline(false);
+    });
+    socket.on("connect", () => {
+      const session = sessionRef.current;
+      if (!session) return;
+      emitWithAck<RejoinAck>(socket, "player:rejoin", { pin: session.pin, playerToken: session.playerToken })
+        .then((rejoined) => {
+          setMe({ playerId: rejoined.playerId, nickname: rejoined.nickname, team: rejoined.state.team });
+          setLobby(rejoined.state.lobby);
+          setSnapshot(rejoined.state);
+          setOnline(true);
+          setStep("lobby");
+        })
+        .catch((err: unknown) => {
+          if (err instanceof RealtimeError && err.code === "TIMEOUT") {
+            socket.disconnect().connect();
+            return;
+          }
+          dropSession();
+          closeSocket();
+          setStep(err instanceof RealtimeError && err.code === "INVALID_TOKEN" ? "kicked" : "pin");
+        });
+    });
+    return socket;
+  }
+
+  useEffect(() => {
+    const stored = readSession();
+    if (stored && step === "resuming") {
+      sessionRef.current = stored;
+      openSocket();
+    }
+    return () => {
+      closeSocket();
+    };
+  }, []);
 
   async function onPinSubmit(event: FormEvent) {
     event.preventDefault();
@@ -79,34 +173,23 @@ export function JoinPage() {
     setError(null);
     setBusy(true);
 
-    closeSocket();
-    const socket = connectGame("player", { reconnection: false });
-    socketRef.current = socket;
-
-    socket.on("lobby:update", (snapshot: Lobby) => setLobby(snapshot));
-    socket.on("player:kicked", ({ playerId }: { playerId: string }) => {
-      if (playerId === playerIdRef.current) {
-        sessionStorage.removeItem(PLAYER_SESSION_KEY);
-        setStep("kicked");
-        closeSocket();
-      }
-    });
-    socket.on("disconnect", (reason) => {
-      if (!playerIdRef.current) return;
-      sessionStorage.removeItem(PLAYER_SESSION_KEY);
-      setStep(reason === "io server disconnect" ? "kicked" : "lost");
-      closeSocket();
-    });
+    sessionRef.current = null;
+    const socket = openSocket();
 
     try {
       await waitForConnection(socket);
       const joined = await emitWithAck<JoinAck>(socket, "player:join", { pin, nickname: trimmed });
-      playerIdRef.current = joined.playerId;
-      sessionStorage.setItem(
-        PLAYER_SESSION_KEY,
-        JSON.stringify({ pin, playerId: joined.playerId, playerToken: joined.playerToken, nickname: joined.nickname }),
-      );
-      setMe(joined);
+      const session: StoredSession = {
+        pin,
+        playerId: joined.playerId,
+        playerToken: joined.playerToken,
+        nickname: joined.nickname,
+      };
+      sessionRef.current = session;
+      sessionStorage.setItem(PLAYER_SESSION_KEY, JSON.stringify(session));
+      setMe({ playerId: joined.playerId, nickname: joined.nickname, team: joined.team });
+      setSnapshot(null);
+      setOnline(true);
       setStep("lobby");
     } catch (err) {
       closeSocket();
@@ -125,9 +208,10 @@ export function JoinPage() {
 
   function restart() {
     closeSocket();
-    playerIdRef.current = null;
+    dropSession();
     setMe(null);
-    setLobby({ count: 0, players: [] });
+    setSnapshot(null);
+    setLobby(EMPTY_LOBBY);
     setNickname("");
     setError(null);
     setStep("pin");
@@ -201,26 +285,35 @@ export function JoinPage() {
             </>
           )}
 
-          {step === "lobby" && me && socketRef.current && (
-            <PlayerGame socket={socketRef.current} playerId={me.playerId} nickname={me.nickname} lobby={lobby} />
-          )}
-
-          {step === "kicked" && (
-            <div className="waiting">
-              <h2 id="join-title">Tu as été exclu de la partie</h2>
-              <p className="hint">L'animateur t'a retiré de la partie.</p>
-              <button type="button" className="btn-primary" onClick={restart}>
-                Rejoindre une autre partie
+          {step === "resuming" && (
+            <div className="waiting" aria-live="polite">
+              <h2 id="join-title">Reconnexion à la partie…</h2>
+              <p className="hint">Nous retrouvons ta place.</p>
+              <button type="button" className="btn-ghost" onClick={restart}>
+                Annuler
               </button>
             </div>
           )}
 
-          {step === "lost" && (
+          {step === "lobby" && me && socketRef.current && (
+            <PlayerGame
+              socket={socketRef.current}
+              playerId={me.playerId}
+              nickname={me.nickname}
+              team={me.team}
+              lobby={lobby}
+              snapshot={snapshot}
+              online={online}
+              onLeave={restart}
+            />
+          )}
+
+          {step === "kicked" && (
             <div className="waiting">
-              <h2 id="join-title">Connexion perdue</h2>
-              <p className="hint">La connexion avec la partie a été interrompue.</p>
+              <h2 id="join-title">Tu n'es plus dans la partie</h2>
+              <p className="hint">L'animateur t'a retiré de la partie ou elle est terminée.</p>
               <button type="button" className="btn-primary" onClick={restart}>
-                Rejoindre à nouveau
+                Rejoindre une autre partie
               </button>
             </div>
           )}
