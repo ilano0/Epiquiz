@@ -35,11 +35,27 @@ export interface Reveal {
   total: number;
 }
 
+export interface Team {
+  id: string;
+  name: string;
+  position: number;
+}
+
 export interface RankedPlayer {
   rank: number;
   playerId: string;
   nickname: string;
   score: number;
+  teamId: string | null;
+}
+
+export interface RankedTeam {
+  rank: number;
+  teamId: string;
+  name: string;
+  position: number;
+  score: number;
+  members: number;
 }
 
 export interface AnswerResult {
@@ -50,15 +66,43 @@ export interface AnswerResult {
   total: number;
   rank: number | null;
   totalPlayers: number;
+  team: { name: string; position: number; rank: number; score: number } | null;
 }
 
 export interface Leaderboard {
   top: RankedPlayer[];
+  teams?: RankedTeam[];
 }
 
 export interface Finished {
   ranking: RankedPlayer[];
   podium: RankedPlayer[];
+  teams?: RankedTeam[];
+}
+
+export interface Paused {
+  reason: "host" | "host-disconnected";
+  remainingMs: number;
+}
+
+export interface Resumed {
+  endsAt: number;
+  serverTime: number;
+}
+
+export interface PlayerSnapshot {
+  nickname: string;
+  team: Team | null;
+  state: string;
+  totalQuestions: number;
+  screen: Screen | null;
+  answered: boolean;
+  result: AnswerResult | null;
+  score: number;
+  rank: number | null;
+  totalPlayers: number;
+  streak: number;
+  serverTime: number;
 }
 
 export interface Screen {

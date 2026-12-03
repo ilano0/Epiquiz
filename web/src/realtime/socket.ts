@@ -1,15 +1,18 @@
 import { io, type Socket } from "socket.io-client";
+import type { Team } from "./events";
 
 const ACK_TIMEOUT_MS = 8000;
 
 export interface LobbyPlayer {
   playerId: string;
   nickname: string;
+  teamId: string | null;
 }
 
 export interface Lobby {
   count: number;
   players: LobbyPlayer[];
+  teams: Team[];
 }
 
 export class RealtimeError extends Error {
