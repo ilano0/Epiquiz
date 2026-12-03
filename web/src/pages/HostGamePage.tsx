@@ -4,15 +4,34 @@ import type { Socket } from "socket.io-client";
 import { GENERIC_ERROR } from "../api/client";
 import type { HostGame } from "../api/games";
 import { Logo } from "../components/Logo";
-import { HostFinished, HostLeaderboard, HostLobby, HostQuestion, HostReveal } from "../features/host/screens";
-import type { AnswerCount, Finished, Leaderboard, PublicQuestion, RankedPlayer, Reveal, Screen } from "../realtime/events";
+import {
+  HostFinished,
+  HostLeaderboard,
+  HostLobby,
+  HostPaused,
+  HostQuestion,
+  HostReveal,
+} from "../features/host/screens";
+import type {
+  AnswerCount,
+  Finished,
+  Leaderboard,
+  Paused,
+  PublicQuestion,
+  RankedPlayer,
+  RankedTeam,
+  Resumed,
+  Reveal,
+  Screen,
+} from "../realtime/events";
 import { connectGame, emitWithAck, RealtimeError, type Lobby } from "../realtime/socket";
 
 export type HostPhase =
   | { kind: "lobby" }
   | { kind: "question"; question: PublicQuestion; progress: AnswerCount }
   | { kind: "reveal"; question: PublicQuestion; reveal: Reveal }
-  | { kind: "leaderboard"; top: RankedPlayer[] }
+  | { kind: "paused"; question: PublicQuestion; progress: AnswerCount; reason: Paused["reason"]; remainingMs: number }
+  | { kind: "leaderboard"; top: RankedPlayer[]; teams?: RankedTeam[] }
   | { kind: "finished"; result: Finished };
 
 interface HostOpenAck {
@@ -20,21 +39,38 @@ interface HostOpenAck {
   lobby: Lobby;
   screen: Screen | null;
   progress: AnswerCount | null;
+  serverTime: number;
 }
 
 function messageOf(err: unknown): string {
   return err instanceof RealtimeError ? err.message : GENERIC_ERROR;
 }
 
-function phaseFromScreen(screen: Screen | null, progress: AnswerCount | null, lobby: Lobby): HostPhase {
+function phaseFromScreen(
+  screen: Screen | null,
+  progress: AnswerCount | null,
+  lobby: Lobby,
+  serverTime: number,
+): HostPhase {
   if (!screen) return { kind: "lobby" };
   switch (screen.event) {
     case "question:start": {
-      const question = screen.payload as PublicQuestion;
+      const question = { ...(screen.payload as PublicQuestion), serverTime };
       return {
         kind: "question",
         question,
         progress: progress ?? { questionId: question.questionId, answered: 0, total: lobby.count },
+      };
+    }
+    case "game:paused": {
+      if (!screen.question) return { kind: "lobby" };
+      const paused = screen.payload as Paused;
+      return {
+        kind: "paused",
+        question: { ...screen.question, serverTime },
+        progress: progress ?? { questionId: screen.question.questionId, answered: 0, total: lobby.count },
+        reason: paused.reason,
+        remainingMs: paused.remainingMs,
       };
     }
     case "question:reveal":
@@ -42,7 +78,7 @@ function phaseFromScreen(screen: Screen | null, progress: AnswerCount | null, lo
         ? { kind: "reveal", question: screen.question, reveal: screen.payload as Reveal }
         : { kind: "lobby" };
     case "leaderboard:top":
-      return { kind: "leaderboard", top: (screen.payload as Leaderboard).top };
+      return { kind: "leaderboard", top: (screen.payload as Leaderboard).top, teams: (screen.payload as Leaderboard).teams };
     case "game:finished":
       return { kind: "finished", result: screen.payload as Finished };
     default:
@@ -54,7 +90,7 @@ export function HostGamePage() {
   const { gameId } = useParams();
   const socketRef = useRef<Socket | null>(null);
   const [game, setGame] = useState<HostGame | null>(null);
-  const [lobby, setLobby] = useState<Lobby>({ count: 0, players: [] });
+  const [lobby, setLobby] = useState<Lobby>({ count: 0, players: [], teams: [] });
   const [phase, setPhase] = useState<HostPhase>({ kind: "lobby" });
   const [connected, setConnected] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -71,7 +107,7 @@ export function HostGamePage() {
         .then((opened) => {
           setGame(opened.game);
           setLobby(opened.lobby);
-          setPhase(phaseFromScreen(opened.screen, opened.progress, opened.lobby));
+          setPhase(phaseFromScreen(opened.screen, opened.progress, opened.lobby, opened.serverTime));
           setError(null);
         })
         .catch((err: unknown) => {
@@ -107,7 +143,21 @@ export function HostGamePage() {
           : current,
       );
     });
-    socket.on("leaderboard:top", ({ top }: Leaderboard) => setPhase({ kind: "leaderboard", top }));
+    socket.on("game:paused", ({ reason, remainingMs }: Paused) => {
+      setGame((current) => (current ? { ...current, state: "PAUSED" } : current));
+      setPhase((current) =>
+        current.kind === "question" ? { kind: "paused", question: current.question, progress: current.progress, reason, remainingMs } : current,
+      );
+    });
+    socket.on("game:resumed", ({ endsAt, serverTime }: Resumed) => {
+      setGame((current) => (current ? { ...current, state: "QUESTION" } : current));
+      setPhase((current) =>
+        current.kind === "paused"
+          ? { kind: "question", question: { ...current.question, endsAt, serverTime }, progress: current.progress }
+          : current,
+      );
+    });
+    socket.on("leaderboard:top", ({ top, teams }: Leaderboard) => setPhase({ kind: "leaderboard", top, teams }));
     socket.on("game:finished", (result: Finished) => {
       setGame((current) => (current ? { ...current, state: "FINISHED" } : current));
       setPhase({ kind: "finished", result });
@@ -133,6 +183,12 @@ export function HostGamePage() {
     }
   }
 
+  async function onEnd() {
+    if (window.confirm("Terminer la partie maintenant ? Le classement actuel sera conservé.")) {
+      await command("host:end");
+    }
+  }
+
   const isLast = phase.kind === "reveal" && phase.question.index >= phase.question.total - 1;
 
   return (
@@ -146,7 +202,12 @@ export function HostGamePage() {
             </span>
           )}
           {game && phase.kind !== "lobby" && phase.kind !== "finished" && (
-            <span className="pin-chip">PIN {game.pin}</span>
+            <>
+              <span className="pin-chip">PIN {game.pin}</span>
+              <button type="button" className="pill-link" disabled={busy} onClick={onEnd}>
+                Terminer la partie
+              </button>
+            </>
           )}
           <Link to="/" className="pill-link">
             Quitter
@@ -170,7 +231,24 @@ export function HostGamePage() {
         )}
 
         {game && phase.kind === "question" && (
-          <HostQuestion question={phase.question} progress={phase.progress} busy={busy} onSkip={() => command("host:skip")} />
+          <HostQuestion
+            question={phase.question}
+            progress={phase.progress}
+            busy={busy}
+            onSkip={() => command("host:skip")}
+            onPause={() => command("host:pause")}
+          />
+        )}
+
+        {game && phase.kind === "paused" && (
+          <HostPaused
+            question={phase.question}
+            progress={phase.progress}
+            reason={phase.reason}
+            remainingMs={phase.remainingMs}
+            busy={busy}
+            onResume={() => command("host:resume")}
+          />
         )}
 
         {game && phase.kind === "reveal" && (
@@ -184,10 +262,10 @@ export function HostGamePage() {
         )}
 
         {game && phase.kind === "leaderboard" && (
-          <HostLeaderboard top={phase.top} busy={busy} onNext={() => command("host:next")} />
+          <HostLeaderboard top={phase.top} teams={phase.teams} busy={busy} onNext={() => command("host:next")} />
         )}
 
-        {game && phase.kind === "finished" && <HostFinished result={phase.result} />}
+        {game && phase.kind === "finished" && <HostFinished result={phase.result} gameId={game.id} />}
       </main>
     </div>
   );

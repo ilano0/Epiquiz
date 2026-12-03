@@ -1,8 +1,17 @@
 import { Link } from "react-router-dom";
 import type { HostGame } from "../../api/games";
-import type { AnswerCount, Finished, PublicQuestion, RankedPlayer, Reveal } from "../../realtime/events";
-import type { Lobby } from "../../realtime/socket";
-import { OptionGrid, QuestionHeader, rankLabel, RankingList } from "../game/components";
+import type { AnswerCount, Finished, PublicQuestion, RankedPlayer, RankedTeam, Reveal } from "../../realtime/events";
+import type { Lobby, LobbyPlayer } from "../../realtime/socket";
+import {
+  Countdown,
+  OptionGrid,
+  playerPodium,
+  Podium,
+  QuestionHeader,
+  RankingList,
+  TeamRanking,
+  teamPodium,
+} from "../game/components";
 
 interface HostLobbyProps {
   game: HostGame;
@@ -12,8 +21,26 @@ interface HostLobbyProps {
   onStart: () => void;
 }
 
+function PlayerChip({ player, onKick }: { player: LobbyPlayer; onKick: (playerId: string) => void }) {
+  return (
+    <li className="player-chip">
+      <span>{player.nickname}</span>
+      <button
+        type="button"
+        className="chip-remove"
+        aria-label={`Exclure ${player.nickname}`}
+        title="Exclure"
+        onClick={() => onKick(player.playerId)}
+      >
+        ×
+      </button>
+    </li>
+  );
+}
+
 export function HostLobby({ game, lobby, busy, onKick, onStart }: HostLobbyProps) {
   const joinUrl = `${window.location.host}/join`;
+  const teams = lobby.teams;
   return (
     <>
       <section className="pin-banner" aria-label="Code de la partie">
@@ -25,6 +52,7 @@ export function HostLobby({ game, lobby, busy, onKick, onStart }: HostLobbyProps
         </p>
         <p className="hint">
           {game.title} · {game.totalQuestions} {game.totalQuestions > 1 ? "questions" : "question"}
+          {game.mode === "team" && ` · ${teams.length} équipes`}
         </p>
       </section>
 
@@ -42,21 +70,28 @@ export function HostLobby({ game, lobby, busy, onKick, onStart }: HostLobbyProps
         </div>
         {lobby.count === 0 ? (
           <p className="empty">En attente des joueurs…</p>
+        ) : teams.length > 0 ? (
+          <div className="team-columns">
+            {teams.map((team) => {
+              const members = lobby.players.filter((player) => player.teamId === team.id);
+              return (
+                <section key={team.id} className={`team-column team-${team.position}`} aria-label={team.name}>
+                  <h3>
+                    {team.name} <span className="hint">({members.length})</span>
+                  </h3>
+                  <ul className="player-chips">
+                    {members.map((player) => (
+                      <PlayerChip key={player.playerId} player={player} onKick={onKick} />
+                    ))}
+                  </ul>
+                </section>
+              );
+            })}
+          </div>
         ) : (
           <ul className="player-chips">
             {lobby.players.map((player) => (
-              <li key={player.playerId} className="player-chip">
-                <span>{player.nickname}</span>
-                <button
-                  type="button"
-                  className="chip-remove"
-                  aria-label={`Exclure ${player.nickname}`}
-                  title="Exclure"
-                  onClick={() => onKick(player.playerId)}
-                >
-                  ×
-                </button>
-              </li>
+              <PlayerChip key={player.playerId} player={player} onKick={onKick} />
             ))}
           </ul>
         )}
@@ -70,11 +105,13 @@ interface HostQuestionProps {
   progress: AnswerCount;
   busy: boolean;
   onSkip: () => void;
+  onPause: () => void;
 }
 
-export function HostQuestion({ question, progress, busy, onSkip }: HostQuestionProps) {
+export function HostQuestion({ question, progress, busy, onSkip, onPause }: HostQuestionProps) {
   return (
     <section className="stage">
+      <Countdown endsAt={question.endsAt} serverTime={question.serverTime} durationMs={question.durationMs} />
       <QuestionHeader question={question} />
       {question.type === "text" ? (
         <p className="empty">Les joueurs saisissent leur réponse…</p>
@@ -85,8 +122,52 @@ export function HostQuestion({ question, progress, busy, onSkip }: HostQuestionP
         <p className="answer-count" aria-live="polite">
           <strong>{progress.answered}</strong> / {progress.total} {progress.total > 1 ? "réponses" : "réponse"}
         </p>
-        <button type="button" className="btn-ghost" disabled={busy} onClick={onSkip}>
-          Terminer la question
+        <div className="stage-actions">
+          <button type="button" className="btn-ghost" disabled={busy} onClick={onPause}>
+            Pause
+          </button>
+          <button type="button" className="btn-ghost" disabled={busy} onClick={onSkip}>
+            Terminer la question
+          </button>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+interface HostPausedProps {
+  question: PublicQuestion;
+  progress: AnswerCount;
+  reason: "host" | "host-disconnected";
+  remainingMs: number;
+  busy: boolean;
+  onResume: () => void;
+}
+
+export function HostPaused({ question, progress, reason, remainingMs, busy, onResume }: HostPausedProps) {
+  return (
+    <section className="stage">
+      <Countdown
+        endsAt={question.endsAt}
+        serverTime={question.serverTime}
+        durationMs={question.durationMs}
+        frozenMs={remainingMs}
+      />
+      <QuestionHeader question={question} />
+      <div className="verdict bad" role="status">
+        <h2>Partie en pause</h2>
+        <p className="hint">
+          {reason === "host-disconnected"
+            ? "La connexion de l'animateur a été perdue. Reprends quand tout est prêt."
+            : "Le chronomètre est figé. Les joueurs ne peuvent plus répondre."}
+        </p>
+      </div>
+      <div className="stage-bar">
+        <p className="answer-count">
+          <strong>{progress.answered}</strong> / {progress.total} {progress.total > 1 ? "réponses" : "réponse"}
+        </p>
+        <button type="button" className="btn-primary" disabled={busy} onClick={onResume}>
+          Reprendre
         </button>
       </div>
     </section>
@@ -130,9 +211,22 @@ export function HostReveal({ question, reveal, isLast, busy, onNext }: HostRevea
   );
 }
 
-export function HostLeaderboard({ top, busy, onNext }: { top: RankedPlayer[]; busy: boolean; onNext: () => void }) {
+interface HostLeaderboardProps {
+  top: RankedPlayer[];
+  teams?: RankedTeam[];
+  busy: boolean;
+  onNext: () => void;
+}
+
+export function HostLeaderboard({ top, teams, busy, onNext }: HostLeaderboardProps) {
   return (
     <section className="stage">
+      {teams && teams.length > 0 && (
+        <>
+          <h1 className="stage-title">Équipes</h1>
+          <TeamRanking teams={teams} />
+        </>
+      )}
       <h1 className="stage-title">Top 5</h1>
       {top.length === 0 ? <p className="empty">Aucun joueur.</p> : <RankingList players={top} />}
       <div className="stage-bar">
@@ -145,24 +239,22 @@ export function HostLeaderboard({ top, busy, onNext }: { top: RankedPlayer[]; bu
   );
 }
 
-export function HostFinished({ result }: { result: Finished }) {
+export function HostFinished({ result, gameId }: { result: Finished; gameId: string }) {
+  const hasTeams = result.teams !== undefined && result.teams.length > 0;
   return (
     <section className="stage">
-      <h1 className="stage-title">Classement final</h1>
-      {result.podium.length > 0 && (
-        <ol className="podium" aria-label="Podium">
-          {result.podium.map((player) => (
-            <li key={player.playerId} className={`podium-step podium-${player.rank}`}>
-              <span className="podium-name">{player.nickname}</span>
-              <span className="podium-score">{player.score} pts</span>
-              <span className="podium-rank">{rankLabel(player.rank)}</span>
-            </li>
-          ))}
-        </ol>
-      )}
+      <h1 className="stage-title">{hasTeams ? "Équipe victorieuse" : "Classement final"}</h1>
+      <Podium
+        label="Podium"
+        entries={hasTeams ? teamPodium(result.teams ?? []) : playerPodium(result.podium)}
+      />
+      {hasTeams && <TeamRanking teams={result.teams ?? []} />}
+      {hasTeams && <h2 className="stage-subtitle">Classement individuel</h2>}
       {result.ranking.length === 0 ? <p className="empty">Aucun joueur.</p> : <RankingList players={result.ranking} />}
       <div className="stage-bar">
-        <span />
+        <Link to={`/history/${gameId}`} className="btn-ghost">
+          Voir le rapport
+        </Link>
         <Link to="/" className="btn-primary">
           Retour à mes quiz
         </Link>
