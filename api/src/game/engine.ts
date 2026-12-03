@@ -33,6 +33,7 @@ export interface RankedPlayer {
   playerId: string;
   nickname: string;
   score: number;
+  teamId: string | null;
 }
 
 export function mediaUrl(key: string | null): string | null {
@@ -116,8 +117,68 @@ export function isAnswerCorrect(snapshot: QuestionSnapshot, choice: Choice): boo
   return choice.length === expected.length && choice.every((index) => expected.includes(index));
 }
 
-export function scoreAnswer(snapshot: QuestionSnapshot, correct: boolean): number {
-  return correct ? snapshot.points : 0;
+export const SCORE_MIN_SPEED_FACTOR = 0.5;
+export const STREAK_BONUS = 50;
+export const STREAK_BONUS_CAP = 5;
+
+export function scoreAnswer(
+  snapshot: QuestionSnapshot,
+  correct: boolean,
+  responseMs: number,
+  previousStreak: number,
+): number {
+  if (!correct) return 0;
+  const durationMs = Math.max(snapshot.durationS * 1000, 1);
+  const elapsed = Math.min(Math.max(responseMs, 0), durationMs) / durationMs;
+  const speed = SCORE_MIN_SPEED_FACTOR + (1 - SCORE_MIN_SPEED_FACTOR) * (1 - elapsed);
+  return Math.round(snapshot.points * speed) + Math.min(Math.max(previousStreak, 0), STREAK_BONUS_CAP) * STREAK_BONUS;
+}
+
+export const TEAM_NAMES = ["Rouge", "Bleue", "Verte", "Jaune", "Orange", "Violette"] as const;
+export const MIN_TEAMS = 2;
+export const MAX_TEAMS = TEAM_NAMES.length;
+
+export interface Team {
+  id: string;
+  name: string;
+  position: number;
+}
+
+export interface RankedTeam {
+  rank: number;
+  teamId: string;
+  name: string;
+  position: number;
+  score: number;
+  members: number;
+}
+
+export function rankTeams(
+  teams: Team[],
+  players: { teamId: string | null; score: number }[],
+): RankedTeam[] {
+  const stats = teams
+    .map((team) => {
+      const members = players.filter((player) => player.teamId === team.id);
+      const total = members.reduce((sum, member) => sum + member.score, 0);
+      return {
+        teamId: team.id,
+        name: team.name,
+        position: team.position,
+        members: members.length,
+        score: members.length === 0 ? 0 : Math.round(total / members.length),
+      };
+    })
+    .filter((team) => team.members > 0)
+    .sort((a, b) => b.score - a.score || a.position - b.position);
+  let previousScore: number | null = null;
+  let previousRank = 0;
+  return stats.map((team, position) => {
+    const rank = team.score === previousScore ? previousRank : position + 1;
+    previousScore = team.score;
+    previousRank = rank;
+    return { rank, ...team };
+  });
 }
 
 export function distribution(snapshot: QuestionSnapshot, choices: Choice[]): Record<string, number> {
@@ -140,7 +201,7 @@ export function distribution(snapshot: QuestionSnapshot, choices: Choice[]): Rec
 }
 
 export function rankPlayers(
-  players: { playerId: string; nickname: string; score: number; joinedAt: number }[],
+  players: { playerId: string; nickname: string; score: number; joinedAt: number; teamId?: string | null }[],
 ): RankedPlayer[] {
   const sorted = [...players].sort((a, b) => b.score - a.score || a.joinedAt - b.joinedAt);
   let previousScore: number | null = null;
@@ -149,6 +210,12 @@ export function rankPlayers(
     const rank = player.score === previousScore ? previousRank : position + 1;
     previousScore = player.score;
     previousRank = rank;
-    return { rank, playerId: player.playerId, nickname: player.nickname, score: player.score };
+    return {
+      rank,
+      playerId: player.playerId,
+      nickname: player.nickname,
+      score: player.score,
+      teamId: player.teamId ?? null,
+    };
   });
 }
