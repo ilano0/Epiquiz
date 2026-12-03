@@ -20,6 +20,9 @@ export function AppLayout() {
             <NavLink to="/" end className={({ isActive }) => (isActive ? "nav-link active" : "nav-link")}>
               Mes quiz
             </NavLink>
+            <NavLink to="/history" className={({ isActive }) => (isActive ? "nav-link active" : "nav-link")}>
+              Historique
+            </NavLink>
           </nav>
         </div>
         <div className="topbar-right">
