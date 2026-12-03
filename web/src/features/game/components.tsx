@@ -1,4 +1,5 @@
-import type { PublicOption, PublicQuestion, RankedPlayer } from "../../realtime/events";
+import { useEffect, useState } from "react";
+import type { PublicOption, PublicQuestion, RankedPlayer, RankedTeam } from "../../realtime/events";
 
 const SHAPES = ["▲", "◆", "●", "■", "★", "⬟"];
 
@@ -80,4 +81,111 @@ export function RankingList({ players, highlight }: { players: RankedPlayer[]; h
 
 export function rankLabel(rank: number): string {
   return rank === 1 ? "1er" : `${rank}e`;
+}
+
+interface CountdownProps {
+  endsAt: number;
+  serverTime: number;
+  durationMs: number;
+  frozenMs?: number | null;
+}
+
+export function Countdown({ endsAt, serverTime, durationMs, frozenMs = null }: CountdownProps) {
+  const [remaining, setRemaining] = useState(() => frozenMs ?? Math.max(0, endsAt - serverTime));
+
+  useEffect(() => {
+    if (frozenMs !== null) {
+      setRemaining(frozenMs);
+      return;
+    }
+    const offset = serverTime - Date.now();
+    const tick = () => setRemaining(Math.max(0, endsAt - (Date.now() + offset)));
+    tick();
+    const id = window.setInterval(tick, 200);
+    return () => window.clearInterval(id);
+  }, [endsAt, serverTime, frozenMs]);
+
+  const percent = durationMs > 0 ? Math.min(100, (remaining / durationMs) * 100) : 0;
+  const urgent = frozenMs === null && remaining <= 5000;
+  return (
+    <div className={urgent ? "countdown urgent" : "countdown"} role="timer">
+      <span className="countdown-value">{Math.ceil(remaining / 1000)} s</span>
+      <span className="countdown-track" aria-hidden="true">
+        <span className="countdown-bar" style={{ width: `${percent}%` }} />
+      </span>
+    </div>
+  );
+}
+
+export interface PodiumEntry {
+  id: string;
+  name: string;
+  detail: string;
+  rank: number;
+  teamPosition?: number;
+}
+
+export function Podium({ entries, label }: { entries: PodiumEntry[]; label: string }) {
+  if (entries.length === 0) return null;
+  return (
+    <ol className="podium" aria-label={label}>
+      {entries.map((entry) => (
+        <li
+          key={entry.id}
+          className={`podium-step podium-${Math.min(entry.rank, 3)}${
+            entry.teamPosition === undefined ? "" : ` team-${entry.teamPosition}`
+          }`}
+        >
+          <span className="podium-name">{entry.name}</span>
+          <span className="podium-score">{entry.detail}</span>
+          <span className="podium-rank">{rankLabel(entry.rank)}</span>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+export function playerPodium(players: RankedPlayer[]): PodiumEntry[] {
+  return players.map((player) => ({
+    id: player.playerId,
+    name: player.nickname,
+    detail: `${player.score} pts`,
+    rank: player.rank,
+  }));
+}
+
+export function teamPodium(teams: RankedTeam[]): PodiumEntry[] {
+  return teams
+    .filter((team) => team.rank <= 3)
+    .map((team) => ({
+      id: team.teamId,
+      name: team.name,
+      detail: `${team.score} pts`,
+      rank: team.rank,
+      teamPosition: team.position,
+    }));
+}
+
+export function TeamRanking({ teams, highlight }: { teams: RankedTeam[]; highlight?: string | null }) {
+  return (
+    <ol className="ranking team-ranking" aria-label="Classement des équipes">
+      {teams.map((team) => (
+        <li
+          key={team.teamId}
+          className={`ranking-row team-${team.position}${team.teamId === highlight ? " me" : ""}`}
+        >
+          <span className="ranking-rank">{team.rank}</span>
+          <span className="ranking-name">
+            {team.name}
+            <span className="hint"> · {team.members} {team.members > 1 ? "joueurs" : "joueur"}</span>
+          </span>
+          <span className="ranking-score">{team.score}</span>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+export function TeamBadge({ name, position }: { name: string; position: number }) {
+  return <span className={`team-badge team-${position}`}>{name}</span>;
 }
