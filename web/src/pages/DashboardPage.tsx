@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { ApiError, GENERIC_ERROR } from "../api/client";
-import { createGame } from "../api/games";
+import { createGame, type GameMode } from "../api/games";
 import { createQuiz, deleteQuiz, listQuizzes, type QuizSummary } from "../api/quizzes";
 
 const dateFormat = new Intl.DateTimeFormat("fr-FR", { dateStyle: "medium" });
@@ -13,6 +13,8 @@ export function DashboardPage() {
   const [title, setTitle] = useState("");
   const [creating, setCreating] = useState(false);
   const [launching, setLaunching] = useState<string | null>(null);
+  const [mode, setMode] = useState<GameMode>("classic");
+  const [teamCount, setTeamCount] = useState(2);
 
   useEffect(() => {
     let active = true;
@@ -63,7 +65,7 @@ export function DashboardPage() {
     setError(null);
     setLaunching(quiz.id);
     try {
-      const game = await createGame(quiz.id);
+      const game = await createGame(quiz.id, mode, teamCount);
       navigate(`/host/${game.id}`);
     } catch (err) {
       setError(
@@ -96,6 +98,30 @@ export function DashboardPage() {
           </button>
         </form>
       </div>
+
+      <fieldset className="game-mode">
+        <legend>Mode de la prochaine partie</legend>
+        <label>
+          <input type="radio" name="mode" checked={mode === "classic"} onChange={() => setMode("classic")} />
+          Classique
+        </label>
+        <label>
+          <input type="radio" name="mode" checked={mode === "team"} onChange={() => setMode("team")} />
+          Par équipes
+        </label>
+        {mode === "team" && (
+          <label>
+            Nombre d'équipes
+            <select value={teamCount} onChange={(e) => setTeamCount(Number(e.target.value))}>
+              {[2, 3, 4, 5, 6].map((count) => (
+                <option key={count} value={count}>
+                  {count}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+      </fieldset>
 
       {error && <p role="alert">{error}</p>}
 
