@@ -1,24 +1,32 @@
 import { Router, type ErrorRequestHandler } from "express";
 import { z } from "zod";
+import { MAX_TEAMS, MIN_TEAMS } from "../game/engine.js";
 import type { RedisClient } from "../repositories/redis.js";
 import type { AuthService } from "../services/auth.js";
 import { EmptyQuizError, GameError, type GameService } from "../services/games.js";
+import type { ReportService } from "../services/reports.js";
 import { NotFoundError } from "../services/quizzes.js";
 import { requireAuth } from "./middleware/auth.js";
 import { hitRateLimit, isRateLimited } from "./middleware/rateLimit.js";
 
 export const PIN_RATE_LIMIT = { name: "pin", limit: 10, windowS: 60 };
 
-const createGameSchema = z.object({ quizId: z.uuid() });
+const createGameSchema = z.object({
+  quizId: z.uuid(),
+  mode: z.enum(["classic", "team"]).default("classic"),
+  teamCount: z.number().int().min(MIN_TEAMS).max(MAX_TEAMS).default(MIN_TEAMS),
+});
+const idSchema = z.uuid();
 const pinSchema = z.string().regex(/^[0-9]{6}$/);
 
 interface GamesRouterDeps {
   auth: AuthService;
   games: GameService;
+  reports: ReportService;
   redis: RedisClient;
 }
 
-export function createGamesRouter({ auth, games, redis }: GamesRouterDeps): Router {
+export function createGamesRouter({ auth, games, reports, redis }: GamesRouterDeps): Router {
   const router = Router();
 
   router.post("/", requireAuth(auth), async (req, res) => {
@@ -27,8 +35,41 @@ export function createGamesRouter({ auth, games, redis }: GamesRouterDeps): Rout
       res.status(400).json({ error: "invalid_input", fields: z.flattenError(parsed.error).fieldErrors });
       return;
     }
-    const game = await games.create(req.userId!, parsed.data.quizId);
+    const { quizId, mode, teamCount } = parsed.data;
+    const game = await games.create(req.userId!, quizId, { mode, teamCount });
     res.status(201).json({ game });
+  });
+
+  router.get("/history", requireAuth(auth), async (req, res) => {
+    res.json({ games: await reports.history(req.userId!) });
+  });
+
+  router.get("/:id/report", requireAuth(auth), async (req, res) => {
+    const id = idSchema.safeParse(req.params.id);
+    if (!id.success) {
+      throw new NotFoundError();
+    }
+    res.json({ report: await reports.gameReport(req.userId!, id.data) });
+  });
+
+  router.get("/:id/players/:playerId/report", requireAuth(auth), async (req, res) => {
+    const id = idSchema.safeParse(req.params.id);
+    const playerId = idSchema.safeParse(req.params.playerId);
+    if (!id.success || !playerId.success) {
+      throw new NotFoundError();
+    }
+    res.json({ report: await reports.playerReport(req.userId!, id.data, playerId.data) });
+  });
+
+  router.get("/:id/export.csv", requireAuth(auth), async (req, res) => {
+    const id = idSchema.safeParse(req.params.id);
+    if (!id.success) {
+      throw new NotFoundError();
+    }
+    const csv = await reports.exportCsv(req.userId!, id.data);
+    res.set("Content-Type", "text/csv; charset=utf-8");
+    res.set("Content-Disposition", `attachment; filename="epiquiz-${id.data}.csv"`);
+    res.send(csv);
   });
 
   router.get("/pin/:pin", async (req, res) => {

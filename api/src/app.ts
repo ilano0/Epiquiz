@@ -12,11 +12,13 @@ import { createGameRepository } from "./repositories/games.js";
 import type { MediaRepository } from "./repositories/media.js";
 import type { RedisClient } from "./repositories/redis.js";
 import { createQuizRepository } from "./repositories/quizzes.js";
+import { createReportRepository } from "./repositories/reports.js";
 import { createUserRepository } from "./repositories/users.js";
 import { createAuthService, type AuthService } from "./services/auth.js";
 import { createGameService, type GameService } from "./services/games.js";
 import { createMediaService } from "./services/media.js";
 import { createQuizService } from "./services/quizzes.js";
+import { createReportService } from "./services/reports.js";
 
 interface AppDeps {
   config: Config;
@@ -46,6 +48,7 @@ export function createApp({ config, pool, redis, mediaRepository }: AppDeps, { a
   const app = express();
   const quizzes = createQuizService(createQuizRepository(pool));
   const media = createMediaService(mediaRepository);
+  const reports = createReportService(createReportRepository(pool));
 
   app.disable("x-powered-by");
   app.set("trust proxy", 1);
@@ -58,7 +61,7 @@ export function createApp({ config, pool, redis, mediaRepository }: AppDeps, { a
     createAuthRouter({ auth, redis, secureCookies: config.PUBLIC_URL.startsWith("https://") }),
   );
   app.use("/api/quizzes", createQuizzesRouter({ auth, quizzes }));
-  app.use("/api/games", createGamesRouter({ auth, games, redis }));
+  app.use("/api/games", createGamesRouter({ auth, games, reports, redis }));
   app.use("/api/media", createMediaUploadRouter({ auth, media, redis }));
   app.use("/media", createMediaServeRouter({ media }));
 
