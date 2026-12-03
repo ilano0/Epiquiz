@@ -9,8 +9,9 @@ import type { RedisClient } from "../repositories/redis.js";
 import type { AuthService } from "../services/auth.js";
 import { GameError, type Emission, type GameErrorCode, type GameService } from "../services/games.js";
 
-export const JOIN_RATE_LIMIT = { name: "join", limit: 60, windowS: 60 };
 export const MAX_EVENT_BYTES = 4096;
+export const TIMER_POLL_MS = 200;
+export const HOST_GRACE_MS = 15_000;
 
 type ErrorCode = GameErrorCode | "INTERNAL_ERROR";
 
@@ -44,6 +45,10 @@ type AckResponse = { ok: true; [key: string]: unknown } | { ok: false; error: { 
 const joinSchema = z.object({
   pin: z.string().regex(/^[0-9]{6}$/),
   nickname: z.string().max(100),
+});
+const rejoinSchema = z.object({
+  pin: z.string().regex(/^[0-9]{6}$/),
+  playerToken: z.string().min(1).max(1024),
 });
 const openSchema = z.object({ gameId: z.uuid() });
 const kickSchema = z.object({ playerId: z.uuid() });
@@ -119,9 +124,11 @@ interface RealtimeDeps {
   redis: RedisClient;
   auth: AuthService;
   games: GameService;
+  joinLimit: number;
 }
 
-export async function createRealtimeServer({ httpServer, redis, auth, games }: RealtimeDeps) {
+export async function createRealtimeServer({ httpServer, redis, auth, games, joinLimit }: RealtimeDeps) {
+  const joinRateLimit = { name: "join", limit: joinLimit, windowS: 60 };
   const pubClient = redis.duplicate();
   const subClient = redis.duplicate();
   for (const client of [pubClient, subClient]) {
@@ -135,6 +142,42 @@ export async function createRealtimeServer({ httpServer, redis, auth, games }: R
   io.adapter(createAdapter(pubClient, subClient));
 
   const nsp = io.of("/game");
+  const graceTimers = new Set<NodeJS.Timeout>();
+  let polling = false;
+
+  const poller = setInterval(() => {
+    if (polling) return;
+    polling = true;
+    games
+      .processDueTimers()
+      .then((processed) => {
+        for (const { pin, emissions } of processed) {
+          dispatch(pin, emissions);
+        }
+      })
+      .catch((err: unknown) => console.error("Chronomètre des questions", err))
+      .finally(() => {
+        polling = false;
+      });
+  }, TIMER_POLL_MS);
+
+  function watchHost(pin: string): void {
+    const timer = setTimeout(() => {
+      graceTimers.delete(timer);
+      nsp
+        .in(rooms.host(pin))
+        .fetchSockets()
+        .then(async (hosts) => {
+          if (hosts.length === 0) {
+            dispatch(pin, await games.pause(pin, "host-disconnected"));
+          }
+        })
+        .catch((err: unknown) => {
+          if (!(err instanceof GameError)) console.error("Pause automatique impossible", err);
+        });
+    }, HOST_GRACE_MS);
+    graceTimers.add(timer);
+  }
 
   async function broadcastLobby(pin: string): Promise<void> {
     nsp.to(rooms.game(pin)).emit("lobby:update", await games.lobby(pin));
@@ -198,7 +241,7 @@ export async function createRealtimeServer({ httpServer, redis, auth, games }: R
       if (await isRateLimited(redis, PIN_RATE_LIMIT, ip)) {
         throw new GameError("RATE_LIMITED");
       }
-      if (!(await hitRateLimit(redis, JOIN_RATE_LIMIT, ip)).allowed) {
+      if (!(await hitRateLimit(redis, joinRateLimit, ip)).allowed) {
         throw new GameError("RATE_LIMITED");
       }
       let joined;
@@ -215,6 +258,26 @@ export async function createRealtimeServer({ httpServer, redis, auth, games }: R
       await socket.join([rooms.game(pin), rooms.player(pin, joined.playerId)]);
       await broadcastLobby(pin);
       return { ...joined };
+    });
+
+    socket.on("disconnect", () => {
+      if (socket.data.role === "host" && socket.data.pin) {
+        watchHost(socket.data.pin);
+      }
+    });
+
+    on(socket, "player:rejoin", rejoinSchema, async ({ pin, playerToken }) => {
+      if (socket.data.role !== "player") {
+        throw new GameError("FORBIDDEN");
+      }
+      const rejoined = await games.rejoin(pin, playerToken);
+      if (socket.data.playerId && socket.data.playerId !== rejoined.playerId) {
+        throw new GameError("INVALID_STATE");
+      }
+      socket.data.pin = pin;
+      socket.data.playerId = rejoined.playerId;
+      await socket.join([rooms.game(pin), rooms.player(pin, rejoined.playerId)]);
+      return { ...rejoined };
     });
 
     on(socket, "host:open", openSchema, async ({ gameId }) => {
@@ -256,6 +319,24 @@ export async function createRealtimeServer({ httpServer, redis, auth, games }: R
       return {};
     });
 
+    on(socket, "host:pause", emptySchema, async () => {
+      const pin = hostPin(socket);
+      dispatch(pin, await games.pause(pin, "host"));
+      return {};
+    });
+
+    on(socket, "host:resume", emptySchema, async () => {
+      const pin = hostPin(socket);
+      dispatch(pin, await games.resume(pin));
+      return {};
+    });
+
+    on(socket, "host:end", emptySchema, async () => {
+      const pin = hostPin(socket);
+      dispatch(pin, await games.end(pin));
+      return {};
+    });
+
     on(socket, "host:next", emptySchema, async () => {
       const pin = hostPin(socket);
       dispatch(pin, await games.next(pin));
@@ -277,6 +358,8 @@ export async function createRealtimeServer({ httpServer, redis, auth, games }: R
 
   return {
     async close(): Promise<void> {
+      clearInterval(poller);
+      for (const timer of graceTimers) clearTimeout(timer);
       await io.close();
       await Promise.allSettled([pubClient.quit(), subClient.quit()]);
     },
