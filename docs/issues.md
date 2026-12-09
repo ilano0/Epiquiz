@@ -1,6 +1,6 @@
-# Découpage des steps 1 à 3 en issues
+# Découpage des steps 1 à 4 en issues
 
-Les steps suivent le planning : step 1 = conception, socle et comptes (semaine 1), step 2 = le direct (semaine 2), step 3 = jeu complet et analyses (semaine 3). Une issue regroupe un ensemble cohérent de travail et peut s'étendre sur plusieurs jours.
+Les steps suivent le planning : step 1 = conception, socle et comptes (semaine 1), step 2 = le direct (semaine 2), step 3 = jeu complet et analyses (semaine 3), step 4 = produit final (semaine 4). Une issue regroupe un ensemble cohérent de travail et peut s'étendre sur plusieurs jours.
 
 ## Step 1 : conception, socle, comptes et studio de quiz
 
@@ -29,15 +29,26 @@ Les steps suivent le planning : step 1 = conception, socle et comptes (semaine 1
 | --- | --- | --- | --- |
 | 3.1 | Chronomètre et score avancé | Chronomètre piloté par le serveur (échéance dans Redis, verrou de clôture), refus des réponses tardives, score fondé sur la justesse et la rapidité, bonus de série | 2.4, 2.5 |
 | 3.2 | Contrôles de l'animateur et reconnexion | Pause, reprise, question suivante, fin, pause automatique si l'animateur se déconnecte, reconnexion d'un joueur (`player:rejoin`, `game:state`) | 3.1 |
-| 3.3 | Podium et nouveau mode de jeu | Podium animé de fin de partie, mode équipes ou devoir (modèle, règles, écrans) | 2.5, 3.1 |
+| 3.3 | Podium et nouveau mode de jeu | Podium animé de fin de partie, mode équipes (modèle, règles, écrans) | 2.5, 3.1 |
 | 3.4 | Historique et rapports | Persistance de la partie à la fin, historique des parties, rapport de partie, rapport par joueur, export CSV | 2.5 |
+
+## Step 4 : produit final
+
+| # | Issue | Contenu | Dépend de |
+| --- | --- | --- | --- |
+| 4.1 | Passage à l'échelle et test de charge | API sans état vérifiée avec `docker compose up --scale api=2`, test de charge k6 à 100 joueurs, rédaction de `docs/charge.md`, optimisations | 2.1, 3.1 |
+| 4.2 | Expérience mobile du joueur | Écran joueur pensé pour le mobile, QR code pour rejoindre, reconnexion transparente, vérification sur Android et iPhone ou leurs émulateurs | 2.2, 3.2 |
+| 4.3 | Fonctionnalité différenciante | Finalisation de la fonctionnalité différenciante du produit | 3.3, 3.4 |
+| 4.4 | Tests, accessibilité et messages d'erreur | Tests unitaires et d'intégration, test end-to-end Playwright, accessibilité, messages d'erreur clairs | 4.2, 4.3 |
+| 4.5 | Documentation et soutenance | README final, dossier `docs` à jour, préparation et répétition de la soutenance, rendu final | 4.1, 4.4 |
 
 ## Ordre conseillé
 
 1. Semaine 1 : 1.1 en premier (déjà réalisée en local), 1.2 en parallèle, puis 1.3 (jeudi), 1.4 à 1.6 repoussées en semaine 2 si le retard se confirme, au plus tard le lundi 23.
 2. Semaine 2 : 2.1 puis 2.2, ensuite 2.3 et 2.4, 2.5 en dernier.
 3. Semaine 3 : 3.1 en premier, car 3.2 et 3.3 en dépendent.
+4. Semaine 4 : 4.1 et 4.2 en début de semaine, 4.3 le mercredi, 4.4 le jeudi, 4.5 en dernier le vendredi 11.
 
 ## Étiquettes proposées
 
-`step-1`, `step-2`, `step-3`, `api`, `front`, `temps-reel`, `infra`, `docs`, `tests`, avec le titre de l'issue repris du tableau.
+`step-1`, `step-2`, `step-3`, `step-4`, `api`, `front`, `temps-reel`, `infra`, `docs`, `tests`, avec le titre de l'issue repris du tableau.
