@@ -11,6 +11,7 @@ const schema = z.object({
   S3_SECRET_KEY: z.string().min(1),
   S3_BUCKET: z.string().min(1),
   PUBLIC_URL: z.string().min(1),
+  JOIN_RATE_LIMIT: z.coerce.number().int().positive().default(60),
 });
 
 export type Config = z.infer<typeof schema>;

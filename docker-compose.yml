@@ -50,6 +50,7 @@ services:
       S3_SECRET_KEY: ${S3_SECRET_KEY}
       S3_BUCKET: ${S3_BUCKET:-epiquiz-media}
       PUBLIC_URL: ${PUBLIC_URL:-http://localhost:8080}
+      JOIN_RATE_LIMIT: ${JOIN_RATE_LIMIT:-60}
     expose:
       - "3000"
     depends_on:

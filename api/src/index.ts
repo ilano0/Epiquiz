@@ -21,7 +21,7 @@ if (applied.length > 0) {
 
 const services = createServices({ config, pool, redis });
 const server = createServer(createApp({ config, pool, redis, mediaRepository }, services));
-const realtime = await createRealtimeServer({ httpServer: server, redis, ...services });
+const realtime = await createRealtimeServer({ httpServer: server, redis, joinLimit: config.JOIN_RATE_LIMIT, ...services });
 
 server.listen(config.PORT, () => {
   console.log(`API à l'écoute sur le port ${config.PORT}`);
