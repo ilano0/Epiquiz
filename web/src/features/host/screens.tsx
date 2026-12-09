@@ -2,6 +2,7 @@ import { Link } from "react-router-dom";
 import type { HostGame } from "../../api/games";
 import type { AnswerCount, Finished, PublicQuestion, RankedPlayer, RankedTeam, Reveal } from "../../realtime/events";
 import type { Lobby, LobbyPlayer } from "../../realtime/socket";
+import { JoinQrCode } from "../game/JoinQrCode";
 import {
   Countdown,
   OptionGrid,
@@ -44,16 +45,19 @@ export function HostLobby({ game, lobby, busy, onKick, onStart }: HostLobbyProps
   return (
     <>
       <section className="pin-banner" aria-label="Code de la partie">
-        <p className="pin-label">
-          Rejoins sur <strong>{joinUrl}</strong> avec le code
-        </p>
-        <p className="pin-code" aria-live="polite">
-          {game.pin.slice(0, 3)} {game.pin.slice(3)}
-        </p>
-        <p className="hint">
-          {game.title} · {game.totalQuestions} {game.totalQuestions > 1 ? "questions" : "question"}
-          {game.mode === "team" && ` · ${teams.length} équipes`}
-        </p>
+        <div className="pin-banner-text">
+          <p className="pin-label">
+            Rejoins sur <strong>{joinUrl}</strong> avec le code
+          </p>
+          <p className="pin-code" aria-live="polite">
+            {game.pin.slice(0, 3)} {game.pin.slice(3)}
+          </p>
+          <p className="hint">
+            {game.title} · {game.totalQuestions} {game.totalQuestions > 1 ? "questions" : "question"}
+            {game.mode === "team" && ` · ${teams.length} équipes`}
+          </p>
+        </div>
+        <JoinQrCode pin={game.pin} />
       </section>
 
       <section className="lobby-players" aria-labelledby="players-title">
