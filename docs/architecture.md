@@ -73,10 +73,11 @@ Les pages protégées (`/` et `/quizzes/:id`) partagent la mise en page `AppLayo
 
 ### Parties en direct
 
-`realtime/socket.ts` ouvre la connexion Socket.IO sur le namespace `/game` en forçant le transport `websocket`, et transforme les accusés `{ ok: false, error }` en `RealtimeError` (code et message affichable).
+`realtime/events.ts` type les charges utiles du protocole. `features/game/components.tsx` regroupe les composants partagés : en-tête de question, grille de réponses (couleur et forme par réponse, pour ne pas dépendre de la couleur seule) et liste de classement, chronomètre (`Countdown`), podium animé et classement des équipes. `realtime/socket.ts` ouvre la connexion Socket.IO sur le namespace `/game` en forçant le transport `websocket`, et transforme les accusés `{ ok: false, error }` en `RealtimeError` (code et message affichable).
 
-- `/host/:gameId` (protégée, sans `AppLayout` pour être projetée) : salle d'attente de l'animateur. Code PIN en grand avec l'adresse pour rejoindre, compteur et liste des joueurs mis à jour par `lobby:update`, bouton d'exclusion par joueur. À chaque (re)connexion du socket, la page renvoie `host:open`, ce qui la rend robuste à une coupure réseau.
-- `/join` (publique, lien « Rejoindre une partie » sur les pages de connexion et d'inscription, `?pin=` pré-remplit le code) : saisie du PIN vérifiée par `GET /api/games/pin/:pin`, puis du pseudo envoyé par `player:join`, puis écran d'attente avec le nombre de joueurs. Un joueur exclu voit un écran dédié. Le socket joueur ne se reconnecte pas automatiquement tant que `player:rejoin` n'existe pas (issue 3.2) : une coupure affiche « Connexion perdue ».
+- `/host/:gameId` (`pages/HostGamePage.tsx`, protégée, sans `AppLayout` pour être projetée) : écran de l'animateur, un écran par état de la partie (`features/host/screens.tsx`). Salle d'attente avec le code PIN en grand, la liste des joueurs (`lobby:update`), l'exclusion et « Démarrer la partie » (désactivé sans joueur). Pendant une question : chronomètre, texte, média, réponses et compteur `answer:count`, avec « Pause » et « Terminer la question » ; en pause, le chronomètre reste figé et « Reprendre » relance la question. « Terminer la partie » (confirmation) est disponible dans l'en-tête. En mode équipes, la salle d'attente groupe les joueurs par équipe. Révélation : bonne réponse et répartition par réponse, puis « Classement » (top 5) et « Question suivante », ou « Résultats finaux » après la dernière question. Fin : podium animé (des équipes en mode équipes), classement complet et lien vers le rapport. À chaque (re)connexion du socket, la page renvoie `host:open` et reconstruit l'écran courant à partir de `screen`, `progress` et `serverTime`.
+- `/history`, `/history/:gameId` et `/history/:gameId/players/:playerId` (`pages/HistoryPage.tsx`, `GameReportPage.tsx`, `PlayerReportPage.tsx`, sous `AppLayout`) : liste des parties terminées, rapport de partie (statistiques, équipes, questions, joueurs), rapport d'un joueur et export CSV. Le tableau de bord permet de choisir le mode (classique ou équipes, 2 à 6) de la prochaine partie.
+- `/join` (publique, lien « Rejoindre une partie » sur les pages de connexion et d'inscription, `?pin=` pré-remplit le code) : saisie du PIN vérifiée par `GET /api/games/pin/:pin`, puis du pseudo envoyé par `player:join`, puis `features/player/PlayerGame.tsx` : attente avec le nombre de joueurs, question (un clic envoie la réponse pour `single` et `true_false`, cases puis « Valider » pour `multiple`, saisie pour `text`), verdict avec les points, le total, le rang et la série, top 5, puis classement final. Un joueur exclu voit un écran dédié. Le socket joueur se reconnecte automatiquement et envoie `player:rejoin` à chaque connexion ; le jeton est gardé dans `sessionStorage`, ce qui permet de recharger la page sans perdre sa place. Pendant la coupure, un bandeau « Connexion perdue » s'affiche.
 
 ## Authentification
 
@@ -133,7 +134,8 @@ La clé retournée est destinée aux colonnes `media_key` des questions et des r
 
 | Méthode | Chemin | Description |
 | --- | --- | --- |
-| `POST` | `/api/games` | Animateur connecté. Crée une partie pour `quizId` : `201` avec `{ game: { id, pin, quizId, title, totalQuestions, state } }` ; `404 not_found` si le quiz n'existe pas ou appartient à un autre utilisateur ; `409 quiz_empty` s'il n'a aucune question |
+| `POST` | `/api/games` | Animateur connecté. Crée une partie pour `quizId`, avec `mode` (`classic` par défaut ou `team`) et `teamCount` (2 à 6, pour `team`) : `201` avec `{ game: { id, pin, quizId, title, totalQuestions, state, mode, teams } }` ; `404 not_found` si le quiz n'existe pas ou appartient à un autre utilisateur ; `409 quiz_empty` s'il n'a aucune question |
+| `GET` | `/api/games/history`, `/api/games/:id/report`, `/api/games/:id/players/:playerId/report`, `/api/games/:id/export.csv` | Animateur connecté. Historique, rapports et export CSV des parties terminées (voir « Historique et rapports » dans `docs/protocole.md`) |
 | `GET` | `/api/games/pin/:pin` | Public. Vérifie un PIN avant la saisie du pseudo : `200` avec `{ game: { pin, state } }` ; `404 game_not_found` ; `409 game_started` ; `429 too_many_requests` après 10 PIN erronés en une minute |
 
 Création d'une partie :
@@ -142,7 +144,11 @@ Création d'une partie :
 2. La partie et ses questions figées (`game_questions.question_snapshot`, bonnes réponses comprises, qui ne quittent jamais le serveur) sont écrites dans une transaction. L'index unique `games_active_pin_unique` reste le dernier garde-fou : un conflit libère la réservation Redis et relance un tirage.
 3. L'état temps réel est créé dans `game:{pin}` avec l'état `LOBBY`.
 
-Le reste du cycle de vie passe par Socket.IO (voir `docs/protocole.md`). `realtime/server.ts` branche l'adaptateur `@socket.io/redis-adapter` sur deux connexions Redis dédiées (publication et abonnement), ce qui relaie les diffusions, les rooms et `disconnectSockets` entre instances.
+Le reste du cycle de vie passe par Socket.IO (voir `docs/protocole.md`). Les questions jouées sont relues depuis `game_questions` (à l'ouverture et à la clôture de chaque question) : les bonnes réponses ne sont jamais copiées dans Redis ni envoyées avant `question:reveal`. `games.status` passe à `running` (avec `started_at`) au démarrage et à `finished` (avec `finished_at`) à la fin, ce qui libère le PIN dans l'index `games_active_pin_unique`.
+
+La logique sans infrastructure (question publique, validation et évaluation des réponses, répartition, score, classement) est dans `api/src/game/engine.ts`. Le service des parties (`api/src/services/games.ts`, qui assemble les modules de `api/src/services/games/` : `setup.ts` pour la création, le PIN et l'ouverture animateur, `players.ts` pour les actions des joueurs et la reprise, `control.ts` pour les commandes de l'animateur et le chronomètre, `rounds.ts` pour l'ouverture, la clôture des questions et la fin de partie, `context.ts` pour les accès communs) renvoie une liste d'émissions (`{ to: game | host | player, event, payload }`) que `realtime/server.ts` se contente de distribuer dans les rooms.
+
+`realtime/server.ts` branche l'adaptateur `@socket.io/redis-adapter` sur deux connexions Redis dédiées (publication et abonnement), ce qui relaie les diffusions, les rooms et `disconnectSockets` entre instances.
 
 
 ## Données durables : PostgreSQL
@@ -192,12 +198,16 @@ Les migrations sont des fichiers SQL numérotés dans `api/migrations/` (`001_sc
 
 | Clé | Type | Contenu | Durée de vie |
 | --- | --- | --- | --- |
-| `game:{pin}` | hash | état, index de question, nombre de questions, titre, `hostId`, `gameId`, `quizId`, mode | 24 h, prolongées à chaque arrivée de joueur |
+| `game:{pin}` | hash | état, index de question, nombre de questions, titre, `hostId`, `gameId`, `quizId`, mode ; pendant une question : `questionId`, `questionType`, `optionCount`, `startsAt`, `endsAt`, `durationMs` ; en pause : `remainingMs` | 24 h, prolongées à chaque arrivée de joueur et à chaque transition |
 | `game:{pin}:players` | hash | `playerId` vers JSON (pseudo, heure d'arrivée) | idem |
+| `game:{pin}:teams` | hash | `teamId` vers `position` suivi du séparateur « barre verticale » et du nom (mode équipes) | idem |
+| `game:{pin}:playerTeams` | hash | `playerId` vers `teamId` | idem |
 | `game:{pin}:nicknames` | set | pseudos en minuscules, garantit l'unicité | idem |
-| `game:{pin}:q:{index}:answers` | hash | `playerId` vers réponse, temps, points | idem |
+| `game:{pin}:q:{index}:answers` | hash | `playerId` vers JSON : choix, `answeredAt`, `responseMs`, puis `correct` et `points` à la clôture (une entrée par joueur présent, même sans réponse) | idem |
 | `game:{pin}:scores` | sorted set | score par joueur, source du classement | idem |
-| `game:{pin}:timer` | string avec expiration | échéance de la question, verrou `SET NX` de clôture | durée de la question |
+| `game:{pin}:streaks` | hash | `playerId` vers nombre de bonnes réponses consécutives | idem |
+| `game:{pin}:screen` | string | dernier événement diffusé à la room (`{ event, payload, question? }`), pour reconstruire l'écran de l'animateur | idem |
+| `game:timers` | sorted set | échéances des questions en cours (membre `{pin}:{index}`, score `endsAt`) ; le retrait atomique par `ZREM` sert de verrou de clôture | une entrée par question ouverte |
 | `pin:{pin}` | string | `gameId`, garantit l'unicité du PIN | idem |
 | `rl:{route}:{ip}` | compteur | limitation de débit (`auth`, `pin`, `join`, `media-upload`) | fenêtre fixe propre à chaque route |
 
