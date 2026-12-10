@@ -91,7 +91,17 @@ export function PlayerGame({ socket, playerId, nickname, team, lobby, snapshot, 
   useEffect(() => {
     if (!snapshot) return;
     setError(null);
-    setPhase(phaseFromSnapshot(snapshot));
+    setPhase((current) => {
+      const next = phaseFromSnapshot(snapshot);
+      if (
+        next.kind === "question" &&
+        current.kind === "question" &&
+        next.question.questionId === current.question.questionId
+      ) {
+        return { ...next, selected: current.selected, submitted: next.submitted || current.submitted };
+      }
+      return next;
+    });
     if (snapshot.rank !== null) {
       setLastResult({
         questionId: "",

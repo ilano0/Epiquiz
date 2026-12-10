@@ -5,6 +5,8 @@ import { ApiError, GENERIC_ERROR } from "../api/client";
 import { checkPin } from "../api/games";
 import { Logo } from "../components/Logo";
 import { PlayerGame } from "../features/player/PlayerGame";
+import { clearSession, resumableSession, saveSession, type StoredSession } from "../features/player/session";
+import { useWakeLock } from "../features/player/useWakeLock";
 import type { PlayerSnapshot, Team } from "../realtime/events";
 import { connectGame, emitWithAck, RealtimeError, waitForConnection, type Lobby } from "../realtime/socket";
 
@@ -23,15 +25,6 @@ interface RejoinAck {
   state: PlayerSnapshot & { lobby: Lobby };
 }
 
-interface StoredSession {
-  pin: string;
-  playerId: string;
-  playerToken: string;
-  nickname: string;
-}
-
-export const PLAYER_SESSION_KEY = "epiquiz:player";
-
 const EMPTY_LOBBY: Lobby = { count: 0, players: [], teams: [] };
 
 const PIN_ERRORS: Record<string, string> = {
@@ -42,24 +35,6 @@ const PIN_ERRORS: Record<string, string> = {
 
 function cleanPin(value: string): string {
   return value.replace(/\D/g, "").slice(0, 6);
-}
-
-function readSession(): StoredSession | null {
-  try {
-    const raw = sessionStorage.getItem(PLAYER_SESSION_KEY);
-    return raw ? (JSON.parse(raw) as StoredSession) : null;
-  } catch {
-    return null;
-  }
-}
-
-function resumableSession(requestedPin: string): StoredSession | null {
-  const stored = readSession();
-  if (stored && requestedPin !== "" && requestedPin !== stored.pin) {
-    sessionStorage.removeItem(PLAYER_SESSION_KEY);
-    return null;
-  }
-  return stored;
 }
 
 export function JoinPage() {
@@ -84,7 +59,31 @@ export function JoinPage() {
 
   function dropSession() {
     sessionRef.current = null;
-    sessionStorage.removeItem(PLAYER_SESSION_KEY);
+    clearSession();
+  }
+
+  function rejoin(socket: Socket) {
+    const session = sessionRef.current;
+    if (!session) return;
+    emitWithAck<RejoinAck>(socket, "player:rejoin", { pin: session.pin, playerToken: session.playerToken })
+      .then((rejoined) => {
+        if (socketRef.current !== socket) return;
+        setMe({ playerId: rejoined.playerId, nickname: rejoined.nickname, team: rejoined.state.team });
+        setLobby(rejoined.state.lobby);
+        setSnapshot(rejoined.state);
+        setOnline(true);
+        setStep("lobby");
+      })
+      .catch((err: unknown) => {
+        if (socketRef.current !== socket) return;
+        if (err instanceof RealtimeError && err.code === "TIMEOUT") {
+          socket.disconnect().connect();
+          return;
+        }
+        dropSession();
+        closeSocket();
+        setStep(err instanceof RealtimeError && err.code === "INVALID_TOKEN" ? "kicked" : "pin");
+      });
   }
 
   function openSocket(): Socket {
@@ -110,32 +109,12 @@ export function JoinPage() {
       }
       setOnline(false);
     });
-    socket.on("connect", () => {
-      const session = sessionRef.current;
-      if (!session) return;
-      emitWithAck<RejoinAck>(socket, "player:rejoin", { pin: session.pin, playerToken: session.playerToken })
-        .then((rejoined) => {
-          setMe({ playerId: rejoined.playerId, nickname: rejoined.nickname, team: rejoined.state.team });
-          setLobby(rejoined.state.lobby);
-          setSnapshot(rejoined.state);
-          setOnline(true);
-          setStep("lobby");
-        })
-        .catch((err: unknown) => {
-          if (err instanceof RealtimeError && err.code === "TIMEOUT") {
-            socket.disconnect().connect();
-            return;
-          }
-          dropSession();
-          closeSocket();
-          setStep(err instanceof RealtimeError && err.code === "INVALID_TOKEN" ? "kicked" : "pin");
-        });
-    });
+    socket.on("connect", () => rejoin(socket));
     return socket;
   }
 
   useEffect(() => {
-    const stored = readSession();
+    const stored = resumableSession(cleanPin(params.get("pin") ?? ""));
     if (stored && step === "resuming") {
       sessionRef.current = stored;
       openSocket();
@@ -143,6 +122,47 @@ export function JoinPage() {
     return () => {
       closeSocket();
     };
+  }, []);
+
+  useEffect(() => {
+    function refresh() {
+      const socket = socketRef.current;
+      if (!socket || !sessionRef.current) return;
+      if (socket.connected) {
+        rejoin(socket);
+      } else {
+        socket.connect();
+      }
+    }
+    function onVisibility() {
+      if (document.visibilityState === "visible") refresh();
+    }
+    function onOffline() {
+      if (sessionRef.current) setOnline(false);
+    }
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("pageshow", refresh);
+    window.addEventListener("online", refresh);
+    window.addEventListener("offline", onOffline);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("pageshow", refresh);
+      window.removeEventListener("online", refresh);
+      window.removeEventListener("offline", onOffline);
+    };
+  }, []);
+
+  useWakeLock(step === "lobby");
+
+  useEffect(() => {
+    if (step !== "pin" || pin.length !== 6) return;
+    setBusy(true);
+    checkPin(pin)
+      .then(() => setStep("nickname"))
+      .catch((err: unknown) =>
+        setError(err instanceof ApiError ? (PIN_ERRORS[err.code] ?? GENERIC_ERROR) : GENERIC_ERROR),
+      )
+      .finally(() => setBusy(false));
   }, []);
 
   async function onPinSubmit(event: FormEvent) {
@@ -179,14 +199,12 @@ export function JoinPage() {
     try {
       await waitForConnection(socket);
       const joined = await emitWithAck<JoinAck>(socket, "player:join", { pin, nickname: trimmed });
-      const session: StoredSession = {
+      sessionRef.current = saveSession({
         pin,
         playerId: joined.playerId,
         playerToken: joined.playerToken,
         nickname: joined.nickname,
-      };
-      sessionRef.current = session;
-      sessionStorage.setItem(PLAYER_SESSION_KEY, JSON.stringify(session));
+      });
       setMe({ playerId: joined.playerId, nickname: joined.nickname, team: joined.team });
       setSnapshot(null);
       setOnline(true);
