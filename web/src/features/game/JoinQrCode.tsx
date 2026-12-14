@@ -1,16 +1,19 @@
 import QRCode from "qrcode";
 import { useEffect, useState } from "react";
+import { usePublicUrl } from "../../api/config";
 
-export function joinUrl(pin: string): string {
-  return `${window.location.origin}/join?pin=${pin}`;
+export function joinUrl(baseUrl: string, pin: string): string {
+  return `${baseUrl}/join?pin=${pin}`;
 }
 
 export function JoinQrCode({ pin }: { pin: string }) {
+  const baseUrl = usePublicUrl();
   const [source, setSource] = useState<string | null>(null);
 
   useEffect(() => {
+    if (!baseUrl) return;
     let cancelled = false;
-    QRCode.toDataURL(joinUrl(pin), {
+    QRCode.toDataURL(joinUrl(baseUrl, pin), {
       errorCorrectionLevel: "M",
       margin: 2,
       width: 320,
@@ -25,7 +28,7 @@ export function JoinQrCode({ pin }: { pin: string }) {
     return () => {
       cancelled = true;
     };
-  }, [pin]);
+  }, [baseUrl, pin]);
 
   if (!source) return null;
   return (

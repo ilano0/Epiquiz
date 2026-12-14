@@ -1,4 +1,5 @@
 import { Link } from "react-router-dom";
+import { usePublicUrl } from "../../api/config";
 import type { HostGame } from "../../api/games";
 import type { AnswerCount, Finished, PublicQuestion, RankedPlayer, RankedTeam, Reveal } from "../../realtime/events";
 import type { Lobby, LobbyPlayer } from "../../realtime/socket";
@@ -40,7 +41,8 @@ function PlayerChip({ player, onKick }: { player: LobbyPlayer; onKick: (playerId
 }
 
 export function HostLobby({ game, lobby, busy, onKick, onStart }: HostLobbyProps) {
-  const joinUrl = `${window.location.host}/join`;
+  const publicUrl = usePublicUrl() ?? window.location.origin;
+  const joinUrl = `${publicUrl.replace(/^https?:\/\//, "")}/join`;
   const teams = lobby.teams;
   return (
     <>
