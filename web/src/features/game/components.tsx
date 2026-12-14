@@ -68,13 +68,21 @@ export function OptionGrid({ options, selected = [], correct, distribution, disa
 export function RankingList({ players, highlight }: { players: RankedPlayer[]; highlight?: string | null }) {
   return (
     <ol className="ranking">
-      {players.map((player) => (
-        <li key={player.playerId} className={player.playerId === highlight ? "ranking-row me" : "ranking-row"}>
-          <span className="ranking-rank">{player.rank}</span>
-          <span className="ranking-name">{player.nickname}</span>
-          <span className="ranking-score">{player.score}</span>
-        </li>
-      ))}
+      {players.map((player) => {
+        const classes = ["ranking-row"];
+        if (player.playerId === highlight) classes.push("me");
+        if (player.eliminated) classes.push("eliminated");
+        return (
+          <li key={player.playerId} className={classes.join(" ")}>
+            <span className="ranking-rank">{player.rank}</span>
+            <span className="ranking-name">
+              {player.nickname}
+              {player.eliminated && <span className="hint"> · éliminé</span>}
+            </span>
+            <span className="ranking-score">{player.score}</span>
+          </li>
+        );
+      })}
     </ol>
   );
 }

@@ -1093,6 +1093,10 @@ button.option:disabled {
   background: rgba(139, 92, 246, 0.18);
 }
 
+.ranking-row.eliminated {
+  opacity: 0.55;
+}
+
 .ranking-rank {
   width: 2rem;
   color: var(--violet-light);
