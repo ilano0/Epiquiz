@@ -3,7 +3,7 @@ import type { GameStateName, GameStateRepository, LiveGame, Screen } from "../..
 import type { GameRepository } from "../../repositories/games.js";
 import type { QuizRepository } from "../../repositories/quizzes.js";
 
-export type GameMode = "classic" | "team";
+export type GameMode = "classic" | "team" | "tournament";
 
 export interface CreateGameOptions {
   mode?: GameMode;
@@ -59,6 +59,8 @@ export interface PlayerAnswerResult {
   rank: number | null;
   totalPlayers: number;
   team: { name: string; position: number; rank: number; score: number } | null;
+  eliminated: boolean;
+  survivors: number | null;
 }
 
 export interface PlayerSnapshot {
@@ -73,6 +75,8 @@ export interface PlayerSnapshot {
   rank: number | null;
   totalPlayers: number;
   streak: number;
+  eliminated: boolean;
+  survivors: number | null;
   serverTime: number;
   lobby: LobbySnapshot;
 }
@@ -97,6 +101,7 @@ export interface StoredAnswer {
 export interface Standings {
   ranked: RankedPlayer[];
   teams: RankedTeam[] | null;
+  survivors: number | null;
 }
 
 export interface GameServiceDeps {

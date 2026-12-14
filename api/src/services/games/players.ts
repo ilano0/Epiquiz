@@ -53,6 +53,8 @@ export function createPlayerActions(
       rank: entry?.rank ?? null,
       totalPlayers: current.ranked.length,
       streak: streaks.get(player.playerId) ?? 0,
+      eliminated: entry?.eliminated ?? false,
+      survivors: current.survivors,
       serverTime: Date.now(),
       lobby: toLobby(players, teams),
     };

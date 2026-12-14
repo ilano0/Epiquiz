@@ -104,11 +104,21 @@ export function createControlActions(
         if (game.questionIndex >= game.totalQuestions - 1) {
           return finish(game, "REVEAL");
         }
+        if (game.mode === "tournament") {
+          const standing = await standings(game);
+          if ((standing.survivors ?? 0) <= 1) {
+            return finish(game, "REVEAL");
+          }
+        }
         if (!(await liveGames.transition(pin, "REVEAL", game.questionIndex, { state: "LEADERBOARD" }))) {
           throw new GameError("INVALID_STATE");
         }
         const current = await standings(game);
-        const payload = { top: current.ranked.slice(0, TOP_SIZE), ...(current.teams ? { teams: current.teams } : {}) };
+        const payload = {
+          top: current.ranked.slice(0, TOP_SIZE),
+          ...(current.teams ? { teams: current.teams } : {}),
+          ...(current.survivors !== null ? { survivors: current.survivors } : {}),
+        };
         await liveGames.setScreen(pin, { event: "leaderboard:top", payload });
         return [toGame("leaderboard:top", payload)];
       }

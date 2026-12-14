@@ -13,7 +13,7 @@ export const PIN_RATE_LIMIT = { name: "pin", limit: 10, windowS: 60 };
 
 const createGameSchema = z.object({
   quizId: z.uuid(),
-  mode: z.enum(["classic", "team"]).default("classic"),
+  mode: z.enum(["classic", "team", "tournament"]).default("classic"),
   teamCount: z.number().int().min(MIN_TEAMS).max(MAX_TEAMS).default(MIN_TEAMS),
 });
 const idSchema = z.uuid();

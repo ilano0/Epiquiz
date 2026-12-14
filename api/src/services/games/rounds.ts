@@ -61,11 +61,14 @@ export function createRounds({ games, liveGames, requireLiveGame, requireQuestio
       return [];
     }
     const snapshot = await requireQuestion(game, index);
-    const [answers, players, previousStreaks] = await Promise.all([
+    const tournament = game.mode === "tournament";
+    const [answers, allPlayers, previousStreaks, alreadyEliminated] = await Promise.all([
       liveGames.getAnswers(pin, index),
       liveGames.listPlayers(pin),
       liveGames.getStreaks(pin),
+      tournament ? liveGames.getEliminated(pin) : Promise.resolve(new Map<string, number>()),
     ]);
+    const players = allPlayers.filter(({ playerId }) => !alreadyEliminated.has(playerId));
 
     const choices: Choice[] = [];
     const results: AnswerResult[] = players.map(({ playerId }) => {
@@ -77,6 +80,15 @@ export function createRounds({ games, liveGames, requireLiveGame, requireQuestio
       return { playerId, record: JSON.stringify({ ...stored, correct, points, streak }), correct, points };
     });
     await liveGames.saveResults(pin, index, results);
+
+    let eliminatedNow: string[] = [];
+    if (tournament) {
+      const failed = results.filter((result) => !result.correct).map((result) => result.playerId);
+      if (failed.length < results.length) {
+        eliminatedNow = failed;
+        await liveGames.eliminate(pin, failed, index);
+      }
+    }
     const current = await standings(game);
 
     const reveal = {
@@ -86,6 +98,17 @@ export function createRounds({ games, liveGames, requireLiveGame, requireQuestio
       distribution: distribution(snapshot, choices),
       answered: choices.length,
       total: players.length,
+      ...(tournament
+        ? {
+            tournament: {
+              eliminated: eliminatedNow.map(
+                (playerId) => allPlayers.find((player) => player.playerId === playerId)?.nickname ?? "",
+              ),
+              survivors: current.survivors ?? 0,
+              ended: index >= game.totalQuestions - 1 || (current.survivors ?? 0) <= 1,
+            },
+          }
+        : {}),
     };
     await liveGames.setScreen(pin, {
       event: "question:reveal",
