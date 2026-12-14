@@ -15,6 +15,16 @@ export function DashboardPage() {
   const [launching, setLaunching] = useState<string | null>(null);
   const [mode, setMode] = useState<GameMode>("classic");
   const [teamCount, setTeamCount] = useState(2);
+  const [search, setSearch] = useState("");
+
+  const query = search.trim().toLowerCase();
+  const visibleQuizzes =
+    quizzes?.filter(
+      (quiz) =>
+        query === "" ||
+        quiz.title.toLowerCase().includes(query) ||
+        quiz.description?.toLowerCase().includes(query),
+    ) ?? null;
 
   useEffect(() => {
     let active = true;
@@ -132,8 +142,23 @@ export function DashboardPage() {
       )}
 
       {quizzes && quizzes.length > 0 && (
+        <input
+          type="search"
+          className="quiz-search"
+          aria-label="Rechercher un quiz"
+          placeholder="Rechercher un quiz…"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+        />
+      )}
+
+      {visibleQuizzes && quizzes && quizzes.length > 0 && visibleQuizzes.length === 0 && (
+        <p className="empty">Aucun quiz ne correspond à « {search.trim()} ».</p>
+      )}
+
+      {visibleQuizzes && visibleQuizzes.length > 0 && (
         <ul className="quiz-grid">
-          {quizzes.map((quiz) => (
+          {visibleQuizzes.map((quiz) => (
             <li key={quiz.id} className="quiz-card">
               <h2>{quiz.title}</h2>
               {quiz.description && <p>{quiz.description}</p>}
