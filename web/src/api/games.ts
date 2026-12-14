@@ -3,7 +3,13 @@ import { request } from "./client";
 
 export type GameState = "LOBBY" | "QUESTION" | "REVEAL" | "LEADERBOARD" | "PAUSED" | "FINISHED";
 
-export type GameMode = "classic" | "team";
+export type GameMode = "classic" | "team" | "tournament";
+
+export const GAME_MODE_LABELS: Record<GameMode, string> = {
+  classic: "Classique",
+  team: "Équipes",
+  tournament: "Tournoi",
+};
 
 export interface HostGame {
   id: string;

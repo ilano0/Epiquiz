@@ -33,6 +33,7 @@ export interface Reveal {
   distribution: Record<string, number>;
   answered: number;
   total: number;
+  tournament?: { eliminated: string[]; survivors: number; ended: boolean };
 }
 
 export interface Team {
@@ -47,6 +48,7 @@ export interface RankedPlayer {
   nickname: string;
   score: number;
   teamId: string | null;
+  eliminated: boolean;
 }
 
 export interface RankedTeam {
@@ -67,11 +69,14 @@ export interface AnswerResult {
   rank: number | null;
   totalPlayers: number;
   team: { name: string; position: number; rank: number; score: number } | null;
+  eliminated: boolean;
+  survivors: number | null;
 }
 
 export interface Leaderboard {
   top: RankedPlayer[];
   teams?: RankedTeam[];
+  survivors?: number;
 }
 
 export interface Finished {
@@ -102,6 +107,8 @@ export interface PlayerSnapshot {
   rank: number | null;
   totalPlayers: number;
   streak: number;
+  eliminated: boolean;
+  survivors: number | null;
   serverTime: number;
 }
 
