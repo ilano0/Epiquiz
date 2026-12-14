@@ -3,6 +3,7 @@ import express, { type ErrorRequestHandler, type Express } from "express";
 import type { Pool } from "pg";
 import type { Config } from "./config/env.js";
 import { createAuthRouter } from "./http/auth.js";
+import { createConfigRouter } from "./http/config.js";
 import { createGamesRouter } from "./http/games.js";
 import { healthRouter } from "./http/health.js";
 import { createMediaServeRouter, createMediaUploadRouter } from "./http/media.js";
@@ -56,6 +57,7 @@ export function createApp({ config, pool, redis, mediaRepository }: AppDeps, { a
   app.use(cookieParser());
 
   app.use("/api", healthRouter);
+  app.use("/api", createConfigRouter({ publicUrl: config.PUBLIC_URL }));
   app.use(
     "/api/auth",
     createAuthRouter({ auth, redis, secureCookies: config.PUBLIC_URL.startsWith("https://") }),
