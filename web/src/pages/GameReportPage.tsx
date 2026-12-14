@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { ApiError, GENERIC_ERROR } from "../api/client";
-import { exportUrl, getGameReport, type GameReport } from "../api/games";
+import { exportUrl, GAME_MODE_LABELS, getGameReport, type GameReport } from "../api/games";
 
 const dateFormat = new Intl.DateTimeFormat("fr-FR", { dateStyle: "long", timeStyle: "short" });
 
@@ -57,7 +57,7 @@ export function GameReportPage() {
           </Link>
           <h1>{game.title}</h1>
           <p className="hint">
-            Terminée le {dateFormat.format(new Date(game.finishedAt))} · {game.mode === "team" ? "par équipes" : "classique"}
+            Terminée le {dateFormat.format(new Date(game.finishedAt))} · {GAME_MODE_LABELS[game.mode] ?? game.mode}
           </p>
         </div>
         <a href={exportUrl(gameId)} className="btn-primary" download>

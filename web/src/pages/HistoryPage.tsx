@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { GENERIC_ERROR } from "../api/client";
-import { exportUrl, listHistory, type HistoryItem } from "../api/games";
+import { exportUrl, GAME_MODE_LABELS, listHistory, type HistoryItem } from "../api/games";
 
 const dateFormat = new Intl.DateTimeFormat("fr-FR", { dateStyle: "medium", timeStyle: "short" });
 
@@ -58,7 +58,7 @@ export function HistoryPage() {
                 <tr key={game.id}>
                   <th scope="row">{game.title}</th>
                   <td>{dateFormat.format(new Date(game.finishedAt))}</td>
-                  <td>{game.mode === "team" ? "Équipes" : "Classique"}</td>
+                  <td>{GAME_MODE_LABELS[game.mode] ?? game.mode}</td>
                   <td>{game.playerCount}</td>
                   <td>{game.questionCount}</td>
                   <td>{game.averageScore}</td>

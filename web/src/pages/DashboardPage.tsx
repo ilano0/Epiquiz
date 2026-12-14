@@ -119,6 +119,10 @@ export function DashboardPage() {
           <input type="radio" name="mode" checked={mode === "team"} onChange={() => setMode("team")} />
           Par équipes
         </label>
+        <label>
+          <input type="radio" name="mode" checked={mode === "tournament"} onChange={() => setMode("tournament")} />
+          Tournoi (survie)
+        </label>
         {mode === "team" && (
           <label>
             Nombre d'équipes
