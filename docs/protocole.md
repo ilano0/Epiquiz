@@ -174,9 +174,17 @@ où `base` est le nombre de points de la question et `sérieAvant` le nombre de 
 - Score : chaque joueur marque comme en mode classique. Le score d'une équipe est la moyenne arrondie des scores de ses joueurs, pour ne pas avantager une équipe plus nombreuse après des exclusions. Les équipes sans joueur ne sont pas classées. Égalité : même rang, puis ordre des équipes.
 - Écrans : salle d'attente en colonnes par équipe, classement des équipes dans `leaderboard:top` et `game:finished`, podium des équipes, rang de l'équipe dans `answer:result`.
 
+## Mode tournoi
+
+- Choisi à la création de la partie (`POST /api/games` avec `mode: "tournament"`). Chacun joue pour soi, sans équipe. Le mode est autorisé par la migration `002_tournament_mode.sql`.
+- Élimination : à la clôture d'une question, tout joueur encore en lice qui n'a pas la bonne réponse (fausse ou absente) est éliminé. Si tous les joueurs en lice se trompent, personne n'est éliminé. Les éliminés sont stockés dans `game:{pin}:eliminated` (index de la question d'élimination), ne reçoivent plus `answer:result`, ne comptent plus dans `answer:count` et reçoivent `ELIMINATED` s'ils tentent de répondre.
+- Fin : la partie s'arrête après la révélation de la dernière question, ou dès qu'il reste un seul joueur en lice (`host:next` termine alors la partie).
+- Classement : les joueurs en lice passent devant les éliminés ; les éliminés sont classés du plus tardif au plus précoce, puis par score. À la dernière question, plusieurs joueurs en lice sont départagés par le temps de réponse le plus court ; avant, par le score. Les rangs sont uniques.
+- Charges utiles : `question:reveal` ajoute `tournament: { eliminated: [pseudos], survivors, ended }`, `leaderboard:top` ajoute `survivors`, les entrées de classement ont `eliminated`, `answer:result` et l'instantané de `player:rejoin` ajoutent `eliminated` et `survivors`.
+
 ## Codes d'erreur
 
-`GAME_NOT_FOUND`, `GAME_STARTED`, `NICKNAME_TAKEN`, `NICKNAME_FORBIDDEN`, `INVALID_TOKEN`, `RATE_LIMITED`, `FORBIDDEN`, `INVALID_STATE`, `NO_PLAYERS`, `QUESTION_CLOSED`, `ALREADY_ANSWERED`, `INVALID_CHOICE`, `VALIDATION_ERROR`, `INTERNAL_ERROR`.
+`GAME_NOT_FOUND`, `GAME_STARTED`, `NICKNAME_TAKEN`, `NICKNAME_FORBIDDEN`, `INVALID_TOKEN`, `RATE_LIMITED`, `FORBIDDEN`, `INVALID_STATE`, `NO_PLAYERS`, `QUESTION_CLOSED`, `ALREADY_ANSWERED`, `INVALID_CHOICE`, `ELIMINATED`, `VALIDATION_ERROR`, `INTERNAL_ERROR`.
 
 Chaque erreur d'accusé contient aussi un `message` en français, affichable tel quel.
 
