@@ -34,6 +34,7 @@ export interface RankedPlayer {
   nickname: string;
   score: number;
   teamId: string | null;
+  eliminated: boolean;
 }
 
 export function mediaUrl(key: string | null): string | null {
@@ -216,6 +217,41 @@ export function rankPlayers(
       nickname: player.nickname,
       score: player.score,
       teamId: player.teamId ?? null,
+      eliminated: false,
     };
   });
+}
+
+export interface TournamentPlayer {
+  playerId: string;
+  nickname: string;
+  score: number;
+  joinedAt: number;
+  eliminatedAt: number | null;
+  lastResponseMs: number | null;
+}
+
+export function rankTournament(players: TournamentPlayer[], finalRound: boolean): RankedPlayer[] {
+  const sorted = [...players].sort((a, b) => {
+    if ((a.eliminatedAt === null) !== (b.eliminatedAt === null)) {
+      return a.eliminatedAt === null ? -1 : 1;
+    }
+    if (a.eliminatedAt !== null && b.eliminatedAt !== null && a.eliminatedAt !== b.eliminatedAt) {
+      return b.eliminatedAt - a.eliminatedAt;
+    }
+    if (finalRound && a.eliminatedAt === null) {
+      const speedA = a.lastResponseMs ?? Number.POSITIVE_INFINITY;
+      const speedB = b.lastResponseMs ?? Number.POSITIVE_INFINITY;
+      if (speedA !== speedB) return speedA < speedB ? -1 : 1;
+    }
+    return b.score - a.score || a.joinedAt - b.joinedAt;
+  });
+  return sorted.map((player, position) => ({
+    rank: position + 1,
+    playerId: player.playerId,
+    nickname: player.nickname,
+    score: player.score,
+    teamId: null,
+    eliminated: player.eliminatedAt !== null,
+  }));
 }
