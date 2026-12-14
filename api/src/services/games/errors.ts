@@ -12,6 +12,7 @@ export const GAME_ERROR_CODES = [
   "QUESTION_CLOSED",
   "ALREADY_ANSWERED",
   "INVALID_CHOICE",
+  "ELIMINATED",
 ] as const;
 export type GameErrorCode = (typeof GAME_ERROR_CODES)[number];
 

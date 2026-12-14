@@ -47,7 +47,7 @@ export type AddPlayerResult = "OK" | "GAME_NOT_FOUND" | "GAME_STARTED" | "NICKNA
 
 export type RecordAnswerResult =
   | { status: "OK"; answered: number; total: number }
-  | { status: "QUESTION_CLOSED" | "NOT_A_PLAYER" | "ALREADY_ANSWERED" };
+  | { status: "QUESTION_CLOSED" | "NOT_A_PLAYER" | "ALREADY_ANSWERED" | "ELIMINATED" };
 
 export interface AnswerResult {
   playerId: string;
@@ -74,6 +74,7 @@ const keys = {
   streaks: (pin: string) => `game:${pin}:streaks`,
   teams: (pin: string) => `game:${pin}:teams`,
   playerTeams: (pin: string) => `game:${pin}:playerTeams`,
+  eliminated: (pin: string) => `game:${pin}:eliminated`,
   answers: (pin: string, index: number) => `game:${pin}:q:${index}:answers`,
   screen: (pin: string) => `game:${pin}:screen`,
   pin: (pin: string) => `pin:${pin}`,
@@ -115,6 +116,7 @@ redis.call('ZREM', KEYS[3], ARGV[1])
 redis.call('HDEL', KEYS[4], ARGV[1])
 redis.call('HDEL', KEYS[5], ARGV[1])
 redis.call('HDEL', KEYS[6], ARGV[1])
+redis.call('HDEL', KEYS[7], ARGV[1])
 return 1
 `;
 
@@ -145,9 +147,10 @@ if redis.call('HGET', KEYS[1], 'questionId') ~= ARGV[1] then return {-1} end
 local endsAt = tonumber(redis.call('HGET', KEYS[1], 'endsAt'))
 if endsAt and tonumber(ARGV[5]) > endsAt then return {-1} end
 if redis.call('HEXISTS', KEYS[3], ARGV[2]) == 0 then return {-2} end
+if redis.call('HEXISTS', KEYS[4], ARGV[2]) == 1 then return {-4} end
 if redis.call('HSETNX', KEYS[2], ARGV[2], ARGV[3]) == 0 then return {-3} end
 redis.call('EXPIRE', KEYS[2], ARGV[4])
-return {redis.call('HLEN', KEYS[2]), redis.call('HLEN', KEYS[3])}
+return {redis.call('HLEN', KEYS[2]), redis.call('HLEN', KEYS[3]) - redis.call('HLEN', KEYS[4])}
 `;
 
 function parseGame(pin: string, hash: Record<string, string>): LiveGame | null {
@@ -273,6 +276,7 @@ export function createGameStateRepository(redis: RedisClient) {
           keys.streaks(pin),
           keys.answers(pin, Math.max(questionIndex, 0)),
           keys.playerTeams(pin),
+          keys.eliminated(pin),
         ],
         arguments: [playerId, nicknameKey],
       });
@@ -332,22 +336,24 @@ export function createGameStateRepository(redis: RedisClient) {
       now: number,
     ): Promise<RecordAnswerResult> {
       const result = (await redis.eval(RECORD_ANSWER_SCRIPT, {
-        keys: [keys.game(pin), keys.answers(pin, index), keys.players(pin)],
+        keys: [keys.game(pin), keys.answers(pin, index), keys.players(pin), keys.eliminated(pin)],
         arguments: [questionId, playerId, record, String(GAME_TTL_S), String(now)],
       })) as number[];
       const [first, second] = result;
       if (first === -1) return { status: "QUESTION_CLOSED" };
       if (first === -2) return { status: "NOT_A_PLAYER" };
       if (first === -3) return { status: "ALREADY_ANSWERED" };
+      if (first === -4) return { status: "ELIMINATED" };
       return { status: "OK", answered: first ?? 0, total: second ?? 0 };
     },
 
     async answerProgress(pin: string, index: number): Promise<{ answered: number; total: number }> {
-      const [answered, total] = await Promise.all([
+      const [answered, players, eliminated] = await Promise.all([
         redis.hLen(keys.answers(pin, index)),
         redis.hLen(keys.players(pin)),
+        redis.hLen(keys.eliminated(pin)),
       ]);
-      return { answered, total };
+      return { answered, total: players - eliminated };
     },
 
     async getAnswers(pin: string, index: number): Promise<Record<string, string>> {
@@ -356,6 +362,20 @@ export function createGameStateRepository(redis: RedisClient) {
 
     async getAnswer(pin: string, index: number, playerId: string): Promise<string | null> {
       return (await redis.hGet(keys.answers(pin, index), playerId)) ?? null;
+    },
+
+    async eliminate(pin: string, playerIds: string[], index: number): Promise<void> {
+      if (playerIds.length === 0) return;
+      await redis
+        .multi()
+        .hSet(keys.eliminated(pin), Object.fromEntries(playerIds.map((playerId) => [playerId, String(index)])))
+        .expire(keys.eliminated(pin), GAME_TTL_S)
+        .exec();
+    },
+
+    async getEliminated(pin: string): Promise<Map<string, number>> {
+      const hash = await redis.hGetAll(keys.eliminated(pin));
+      return new Map(Object.entries(hash).map(([playerId, index]) => [playerId, Number(index)]));
     },
 
     async getStreaks(pin: string): Promise<Map<string, number>> {

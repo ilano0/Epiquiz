@@ -29,6 +29,7 @@ const MESSAGES: Record<ErrorCode, string> = {
   QUESTION_CLOSED: "La question est terminée.",
   ALREADY_ANSWERED: "Tu as déjà répondu à cette question.",
   INVALID_CHOICE: "Réponse invalide.",
+  ELIMINATED: "Tu as été éliminé, tu ne peux plus répondre.",
   INTERNAL_ERROR: "Une erreur est survenue.",
 };
 
