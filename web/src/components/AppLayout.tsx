@@ -1,5 +1,6 @@
 import { NavLink, Outlet, useNavigate } from "react-router-dom";
 import { Logo } from "./Logo";
+import { SkipLink } from "./SkipLink";
 import { useAuth } from "../features/auth/AuthContext";
 
 export function AppLayout() {
@@ -13,6 +14,7 @@ export function AppLayout() {
 
   return (
     <div className="shell">
+      <SkipLink />
       <header className="topbar">
         <div className="topbar-left">
           <Logo />
@@ -32,7 +34,7 @@ export function AppLayout() {
           </button>
         </div>
       </header>
-      <main className="app-main">
+      <main className="app-main" id="contenu" tabIndex={-1}>
         <Outlet />
       </main>
     </div>

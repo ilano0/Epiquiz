@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { Logo } from "./Logo";
+import { SkipLink } from "./SkipLink";
 
 interface AuthLayoutProps {
   badge: string;
@@ -14,6 +15,7 @@ interface AuthLayoutProps {
 export function AuthLayout({ badge, tagline, switchText, switchLabel, switchTo, children }: AuthLayoutProps) {
   return (
     <div className="shell">
+      <SkipLink />
       <header className="topbar">
         <Logo />
         <div className="topbar-right">
@@ -26,7 +28,7 @@ export function AuthLayout({ badge, tagline, switchText, switchLabel, switchTo, 
         </div>
       </header>
 
-      <main className="auth">
+      <main className="auth" id="contenu" tabIndex={-1}>
         <section className="hero">
           <span className="badge">{badge}</span>
           <h1 className="brand">

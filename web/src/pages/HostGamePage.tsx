@@ -4,6 +4,7 @@ import type { Socket } from "socket.io-client";
 import { GENERIC_ERROR } from "../api/client";
 import type { HostGame } from "../api/games";
 import { Logo } from "../components/Logo";
+import { SkipLink } from "../components/SkipLink";
 import {
   HostFinished,
   HostLeaderboard,
@@ -202,6 +203,7 @@ export function HostGamePage() {
 
   return (
     <div className="shell">
+      <SkipLink />
       <header className="topbar">
         <Logo />
         <div className="topbar-right">
@@ -224,7 +226,7 @@ export function HostGamePage() {
         </div>
       </header>
 
-      <main className="lobby">
+      <main className="lobby" id="contenu" tabIndex={-1}>
         {error && <p role="alert">{error}</p>}
 
         {!game && !error && <p className="hint">Ouverture de la partie…</p>}

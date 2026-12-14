@@ -861,6 +861,27 @@ fieldset.options legend {
   white-space: nowrap;
 }
 
+.skip-link {
+  position: absolute;
+  top: 0.5rem;
+  left: 0.5rem;
+  z-index: 100;
+  padding: 0.6rem 1rem;
+  border-radius: 0.6rem;
+  background: #fff;
+  color: #07060f;
+  font-weight: 700;
+  transform: translateY(-200%);
+}
+
+.skip-link:focus {
+  transform: none;
+}
+
+main:focus {
+  outline: none;
+}
+
 .lobby-head {
   display: flex;
   flex-wrap: wrap;

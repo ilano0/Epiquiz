@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import type { Socket } from "socket.io-client";
-import { ApiError, GENERIC_ERROR } from "../api/client";
+import { errorMessage, GENERIC_ERROR } from "../api/client";
 import { checkPin } from "../api/games";
 import { Logo } from "../components/Logo";
+import { SkipLink } from "../components/SkipLink";
 import { PlayerGame } from "../features/player/PlayerGame";
 import { clearSession, resumableSession, saveSession, type StoredSession } from "../features/player/session";
 import { useWakeLock } from "../features/player/useWakeLock";
@@ -26,12 +27,6 @@ interface RejoinAck {
 }
 
 const EMPTY_LOBBY: Lobby = { count: 0, players: [], teams: [] };
-
-const PIN_ERRORS: Record<string, string> = {
-  game_not_found: "Aucune partie ne correspond à ce code.",
-  game_started: "La partie a déjà commencé.",
-  too_many_requests: "Trop de tentatives. Réessaie dans une minute.",
-};
 
 function cleanPin(value: string): string {
   return value.replace(/\D/g, "").slice(0, 6);
@@ -159,9 +154,7 @@ export function JoinPage() {
     setBusy(true);
     checkPin(pin)
       .then(() => setStep("nickname"))
-      .catch((err: unknown) =>
-        setError(err instanceof ApiError ? (PIN_ERRORS[err.code] ?? GENERIC_ERROR) : GENERIC_ERROR),
-      )
+      .catch((err: unknown) => setError(errorMessage(err)))
       .finally(() => setBusy(false));
   }, []);
 
@@ -177,7 +170,7 @@ export function JoinPage() {
       await checkPin(pin);
       setStep("nickname");
     } catch (err) {
-      setError(err instanceof ApiError ? (PIN_ERRORS[err.code] ?? GENERIC_ERROR) : GENERIC_ERROR);
+      setError(errorMessage(err));
     } finally {
       setBusy(false);
     }
@@ -237,6 +230,7 @@ export function JoinPage() {
 
   return (
     <div className="shell">
+      <SkipLink />
       <header className="topbar">
         <Logo />
         <Link to="/login" className="pill-link">
@@ -244,7 +238,7 @@ export function JoinPage() {
         </Link>
       </header>
 
-      <main className="join">
+      <main className="join" id="contenu" tabIndex={-1}>
         <section
           className={step === "lobby" ? "card join-card playing" : "card join-card"}
           aria-labelledby={step === "lobby" ? undefined : "join-title"}
