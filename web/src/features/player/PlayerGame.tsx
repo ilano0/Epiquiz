@@ -84,6 +84,7 @@ function phaseFromSnapshot(snapshot: PlayerSnapshot): PlayerPhase {
 export function PlayerGame({ socket, playerId, nickname, team, lobby, snapshot, online, onLeave }: PlayerGameProps) {
   const [phase, setPhase] = useState<PlayerPhase>({ kind: "waiting" });
   const [lastResult, setLastResult] = useState<AnswerResult | null>(null);
+  const [eliminated, setEliminated] = useState(false);
   const [textAnswer, setTextAnswer] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
@@ -91,6 +92,7 @@ export function PlayerGame({ socket, playerId, nickname, team, lobby, snapshot, 
   useEffect(() => {
     if (!snapshot) return;
     setError(null);
+    setEliminated(snapshot.eliminated);
     setPhase((current) => {
       const next = phaseFromSnapshot(snapshot);
       if (
@@ -112,6 +114,8 @@ export function PlayerGame({ socket, playerId, nickname, team, lobby, snapshot, 
         rank: snapshot.rank,
         totalPlayers: snapshot.totalPlayers,
         team: null,
+        eliminated: snapshot.eliminated,
+        survivors: snapshot.survivors,
       });
     }
   }, [snapshot]);
@@ -149,6 +153,7 @@ export function PlayerGame({ socket, playerId, nickname, team, lobby, snapshot, 
       );
     const onResult = (result: AnswerResult) => {
       setLastResult(result);
+      if (result.eliminated) setEliminated(true);
       setPhase((current) =>
         current.kind === "reveal" && current.question.questionId === result.questionId
           ? { ...current, result }
@@ -277,6 +282,24 @@ export function PlayerGame({ socket, playerId, nickname, team, lobby, snapshot, 
     );
   }
 
+  if (phase.kind === "question" && eliminated) {
+    return (
+      <div className="play">
+        {banner}
+        <Countdown
+          endsAt={phase.question.endsAt}
+          serverTime={phase.question.serverTime}
+          durationMs={phase.question.durationMs}
+        />
+        <QuestionHeader question={phase.question} />
+        <div className="verdict bad" aria-live="polite">
+          <h2>Tu es éliminé</h2>
+          <p className="hint">Tu regardes la suite du tournoi.</p>
+        </div>
+      </div>
+    );
+  }
+
   if (phase.kind === "question") {
     const { question, selected, submitted } = phase;
     return (
@@ -334,11 +357,30 @@ export function PlayerGame({ socket, playerId, nickname, team, lobby, snapshot, 
         {banner}
         <div className={result?.correct ? "verdict good" : "verdict bad"} aria-live="polite">
           {result === null ? (
-            <h2>Résultats…</h2>
+            eliminated ? (
+              <>
+                <h2>Tu es éliminé</h2>
+                {reveal.tournament && (
+                  <p className="hint">
+                    {reveal.tournament.survivors} {reveal.tournament.survivors > 1 ? "survivants" : "survivant"} en
+                    lice
+                  </p>
+                )}
+              </>
+            ) : (
+              <h2>Résultats…</h2>
+            )
           ) : (
             <>
-              <h2>{result.correct ? "Bonne réponse !" : "Raté !"}</h2>
-              <p className="verdict-points">+{result.points} pts</p>
+              <h2>{result.eliminated ? "Éliminé !" : result.correct ? "Bonne réponse !" : "Raté !"}</h2>
+              {result.survivors === null && <p className="verdict-points">+{result.points} pts</p>}
+              {result.survivors !== null && (
+                <p className="hint">
+                  {result.eliminated
+                    ? "Une mauvaise réponse et c'est fini."
+                    : `Tu es toujours en lice, ${result.survivors} ${result.survivors > 1 ? "survivants" : "survivant"}.`}
+                </p>
+              )}
               <p className="hint">
                 Total : {result.total} pts
                 {result.rank !== null && ` · ${rankLabel(result.rank)} sur ${result.totalPlayers}`}
@@ -373,7 +415,7 @@ export function PlayerGame({ socket, playerId, nickname, team, lobby, snapshot, 
             <TeamRanking teams={phase.teams} highlight={team?.id} />
           </>
         )}
-        <h2>Top 5</h2>
+        <h2>{lastResult?.survivors != null ? `${lastResult.survivors} en lice` : "Top 5"}</h2>
         <RankingList players={phase.top} highlight={playerId} />
         {lastResult?.rank != null && !phase.top.some((entry) => entry.playerId === playerId) && (
           <p className="hint">
@@ -391,7 +433,7 @@ export function PlayerGame({ socket, playerId, nickname, team, lobby, snapshot, 
     <div className="play">
       {banner}
       <div className="verdict good" aria-live="polite">
-        <h2>Partie terminée</h2>
+        <h2>{me && !me.eliminated && me.rank === 1 && lastResult?.survivors != null ? "Tu as gagné !" : "Partie terminée"}</h2>
         {me && (
           <p className="verdict-points">
             {rankLabel(me.rank)} sur {phase.result.ranking.length} · {me.score} pts
