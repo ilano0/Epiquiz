@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { GENERIC_ERROR } from "../../api/client";
+import { errorMessage } from "../../api/client";
 import type { OptionInput, QuestionInput, QuestionType } from "../../api/quizzes";
 import {
   OPTION_LIMITS,
@@ -86,8 +86,8 @@ export function QuestionForm({ initial, submitLabel, onSubmit, onCancel }: Quest
     setSaving(true);
     try {
       await onSubmit(toInput(draft));
-    } catch {
-      setError(GENERIC_ERROR);
+    } catch (err) {
+      setError(errorMessage(err));
     } finally {
       setSaving(false);
     }

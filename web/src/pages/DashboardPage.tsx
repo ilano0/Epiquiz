@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { ApiError, GENERIC_ERROR } from "../api/client";
+import { errorMessage } from "../api/client";
 import { createGame, type GameMode } from "../api/games";
 import { createQuiz, deleteQuiz, listQuizzes, type QuizSummary } from "../api/quizzes";
 
@@ -32,8 +32,8 @@ export function DashboardPage() {
       .then((list) => {
         if (active) setQuizzes(list);
       })
-      .catch(() => {
-        if (active) setError(GENERIC_ERROR);
+      .catch((err: unknown) => {
+        if (active) setError(errorMessage(err));
       });
     return () => {
       active = false;
@@ -52,8 +52,8 @@ export function DashboardPage() {
     try {
       const quiz = await createQuiz(trimmed, "");
       navigate(`/quizzes/${quiz.id}`);
-    } catch {
-      setError(GENERIC_ERROR);
+    } catch (err) {
+      setError(errorMessage(err));
       setCreating(false);
     }
   }
@@ -66,8 +66,8 @@ export function DashboardPage() {
     try {
       await deleteQuiz(quiz.id);
       setQuizzes((current) => current?.filter((item) => item.id !== quiz.id) ?? null);
-    } catch {
-      setError(GENERIC_ERROR);
+    } catch (err) {
+      setError(errorMessage(err));
     }
   }
 
@@ -78,11 +78,7 @@ export function DashboardPage() {
       const game = await createGame(quiz.id, mode, teamCount);
       navigate(`/host/${game.id}`);
     } catch (err) {
-      setError(
-        err instanceof ApiError && err.code === "quiz_empty"
-          ? "Ajoute au moins une question avant de lancer une partie."
-          : GENERIC_ERROR,
-      );
+      setError(errorMessage(err));
       setLaunching(null);
     }
   }

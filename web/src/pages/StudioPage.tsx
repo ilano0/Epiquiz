@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { GENERIC_ERROR } from "../api/client";
+import { errorMessage } from "../api/client";
 import {
   addQuestion,
   deleteQuestion,
@@ -35,8 +35,8 @@ export function StudioPage() {
       .then((loaded) => {
         if (active) setQuiz(loaded);
       })
-      .catch(() => {
-        if (active) setLoadError(GENERIC_ERROR);
+      .catch((err: unknown) => {
+        if (active) setLoadError(errorMessage(err));
       });
     return () => {
       active = false;
@@ -66,8 +66,8 @@ export function StudioPage() {
     setActionError(null);
     try {
       await action();
-    } catch {
-      setActionError(GENERIC_ERROR);
+    } catch (err) {
+      setActionError(errorMessage(err));
     } finally {
       setBusy(false);
     }

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { ApiError, GENERIC_ERROR } from "../api/client";
+import { ApiError, errorMessage } from "../api/client";
 import { getPlayerReport, type PlayerReport } from "../api/games";
 
 export function PlayerReportPage() {
@@ -16,7 +16,7 @@ export function PlayerReportPage() {
         if (active) setReport(data);
       })
       .catch((err: unknown) => {
-        if (active) setError(err instanceof ApiError && err.status === 404 ? "Rapport introuvable." : GENERIC_ERROR);
+        if (active) setError(errorMessage(err, { not_found: "Rapport introuvable." }));
       });
     return () => {
       active = false;

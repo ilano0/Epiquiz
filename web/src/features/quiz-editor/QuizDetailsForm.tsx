@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { GENERIC_ERROR } from "../../api/client";
+import { errorMessage } from "../../api/client";
 
 interface QuizDetailsFormProps {
   title: string;
@@ -28,8 +28,8 @@ export function QuizDetailsForm({ title, description, onSave }: QuizDetailsFormP
     try {
       await onSave(draftTitle.trim(), draftDescription.trim());
       setSaved(true);
-    } catch {
-      setError(GENERIC_ERROR);
+    } catch (err) {
+      setError(errorMessage(err));
     } finally {
       setSaving(false);
     }

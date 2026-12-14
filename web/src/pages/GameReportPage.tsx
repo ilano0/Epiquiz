@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { ApiError, GENERIC_ERROR } from "../api/client";
+import { errorMessage } from "../api/client";
 import { exportUrl, GAME_MODE_LABELS, getGameReport, type GameReport } from "../api/games";
 
 const dateFormat = new Intl.DateTimeFormat("fr-FR", { dateStyle: "long", timeStyle: "short" });
@@ -26,7 +26,7 @@ export function GameReportPage() {
         if (active) setReport(data);
       })
       .catch((err: unknown) => {
-        if (active) setError(err instanceof ApiError && err.status === 404 ? "Rapport introuvable." : GENERIC_ERROR);
+        if (active) setError(errorMessage(err, { not_found: "Rapport introuvable." }));
       });
     return () => {
       active = false;

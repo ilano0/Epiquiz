@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { GENERIC_ERROR } from "../api/client";
+import { errorMessage } from "../api/client";
 import { exportUrl, GAME_MODE_LABELS, listHistory, type HistoryItem } from "../api/games";
 
 const dateFormat = new Intl.DateTimeFormat("fr-FR", { dateStyle: "medium", timeStyle: "short" });
@@ -15,8 +15,8 @@ export function HistoryPage() {
       .then((list) => {
         if (active) setGames(list);
       })
-      .catch(() => {
-        if (active) setError(GENERIC_ERROR);
+      .catch((err: unknown) => {
+        if (active) setError(errorMessage(err));
       });
     return () => {
       active = false;
