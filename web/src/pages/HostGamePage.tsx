@@ -31,7 +31,7 @@ export type HostPhase =
   | { kind: "question"; question: PublicQuestion; progress: AnswerCount }
   | { kind: "reveal"; question: PublicQuestion; reveal: Reveal }
   | { kind: "paused"; question: PublicQuestion; progress: AnswerCount; reason: Paused["reason"]; remainingMs: number }
-  | { kind: "leaderboard"; top: RankedPlayer[]; teams?: RankedTeam[] }
+  | { kind: "leaderboard"; top: RankedPlayer[]; teams?: RankedTeam[]; survivors?: number }
   | { kind: "finished"; result: Finished };
 
 interface HostOpenAck {
@@ -78,7 +78,12 @@ function phaseFromScreen(
         ? { kind: "reveal", question: screen.question, reveal: screen.payload as Reveal }
         : { kind: "lobby" };
     case "leaderboard:top":
-      return { kind: "leaderboard", top: (screen.payload as Leaderboard).top, teams: (screen.payload as Leaderboard).teams };
+      return {
+        kind: "leaderboard",
+        top: (screen.payload as Leaderboard).top,
+        teams: (screen.payload as Leaderboard).teams,
+        survivors: (screen.payload as Leaderboard).survivors,
+      };
     case "game:finished":
       return { kind: "finished", result: screen.payload as Finished };
     default:
@@ -157,7 +162,9 @@ export function HostGamePage() {
           : current,
       );
     });
-    socket.on("leaderboard:top", ({ top, teams }: Leaderboard) => setPhase({ kind: "leaderboard", top, teams }));
+    socket.on("leaderboard:top", ({ top, teams, survivors }: Leaderboard) =>
+      setPhase({ kind: "leaderboard", top, teams, survivors }),
+    );
     socket.on("game:finished", (result: Finished) => {
       setGame((current) => (current ? { ...current, state: "FINISHED" } : current));
       setPhase({ kind: "finished", result });
@@ -189,7 +196,9 @@ export function HostGamePage() {
     }
   }
 
-  const isLast = phase.kind === "reveal" && phase.question.index >= phase.question.total - 1;
+  const isLast =
+    phase.kind === "reveal" &&
+    (phase.reveal.tournament?.ended ?? phase.question.index >= phase.question.total - 1);
 
   return (
     <div className="shell">
@@ -262,7 +271,13 @@ export function HostGamePage() {
         )}
 
         {game && phase.kind === "leaderboard" && (
-          <HostLeaderboard top={phase.top} teams={phase.teams} busy={busy} onNext={() => command("host:next")} />
+          <HostLeaderboard
+            top={phase.top}
+            teams={phase.teams}
+            survivors={phase.survivors}
+            busy={busy}
+            onNext={() => command("host:next")}
+          />
         )}
 
         {game && phase.kind === "finished" && <HostFinished result={phase.result} gameId={game.id} />}

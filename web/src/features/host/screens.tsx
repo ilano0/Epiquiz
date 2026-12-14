@@ -55,6 +55,7 @@ export function HostLobby({ game, lobby, busy, onKick, onStart }: HostLobbyProps
           <p className="hint">
             {game.title} · {game.totalQuestions} {game.totalQuestions > 1 ? "questions" : "question"}
             {game.mode === "team" && ` · ${teams.length} équipes`}
+            {game.mode === "tournament" && " · tournoi : une erreur et tu es éliminé"}
           </p>
         </div>
         <JoinQrCode pin={game.pin} />
@@ -203,6 +204,19 @@ export function HostReveal({ question, reveal, isLast, busy, onNext }: HostRevea
       ) : (
         <OptionGrid options={question.options} correct={reveal.correct} distribution={reveal.distribution} />
       )}
+      {reveal.tournament && (
+        <div className="verdict bad" aria-live="polite">
+          <h2>
+            {reveal.tournament.eliminated.length === 0
+              ? "Aucun éliminé"
+              : `${reveal.tournament.eliminated.length} ${reveal.tournament.eliminated.length > 1 ? "éliminés" : "éliminé"}`}
+          </h2>
+          {reveal.tournament.eliminated.length > 0 && <p className="hint">{reveal.tournament.eliminated.join(", ")}</p>}
+          <p className="hint">
+            {reveal.tournament.survivors} {reveal.tournament.survivors > 1 ? "survivants" : "survivant"}
+          </p>
+        </div>
+      )}
       <div className="stage-bar">
         <p className="answer-count">
           {reveal.answered} / {reveal.total} {reveal.total > 1 ? "joueurs ont répondu" : "joueur a répondu"}
@@ -218,11 +232,12 @@ export function HostReveal({ question, reveal, isLast, busy, onNext }: HostRevea
 interface HostLeaderboardProps {
   top: RankedPlayer[];
   teams?: RankedTeam[];
+  survivors?: number;
   busy: boolean;
   onNext: () => void;
 }
 
-export function HostLeaderboard({ top, teams, busy, onNext }: HostLeaderboardProps) {
+export function HostLeaderboard({ top, teams, survivors, busy, onNext }: HostLeaderboardProps) {
   return (
     <section className="stage">
       {teams && teams.length > 0 && (
@@ -231,7 +246,7 @@ export function HostLeaderboard({ top, teams, busy, onNext }: HostLeaderboardPro
           <TeamRanking teams={teams} />
         </>
       )}
-      <h1 className="stage-title">Top 5</h1>
+      <h1 className="stage-title">{survivors === undefined ? "Top 5" : `${survivors} ${survivors > 1 ? "survivants" : "survivant"}`}</h1>
       {top.length === 0 ? <p className="empty">Aucun joueur.</p> : <RankingList players={top} />}
       <div className="stage-bar">
         <span />
